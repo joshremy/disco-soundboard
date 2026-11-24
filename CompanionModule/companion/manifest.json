@@ -1,0 +1,25 @@
+{
+	"$schema": "../node_modules/@companion-module/base/assets/manifest.schema.json",
+	"id": "disco-soundboard",
+	"name": "Disco Soundboard",
+	"shortname": "disco",
+	"description": "Play, stop and watch sounds on the Disco soundboard for macOS, with live pad colours, icons, timers, volume and profiles.",
+	"version": "0.0.0",
+	"license": "MIT",
+	"repository": "",
+	"bugs": "",
+	"maintainers": [{ "name": "Disco" }],
+	"legacyIds": [],
+	"runtime": {
+		"type": "node22",
+		"api": "nodejs-ipc",
+		"apiVersion": "0.0.0",
+		"entrypoint": "../src/main.js"
+	},
+	"manufacturer": "Disco",
+	"products": ["Soundboard"],
+	"keywords": ["audio", "sound effects", "sfx", "playback", "macos", "worship"],
+	"bonjourQueries": {
+		"bonjourHost": { "type": "disco-remote", "protocol": "tcp" }
+	}
+}

@@ -1,0 +1,17 @@
+{
+  "app" : "Disco",
+  "ok" : true,
+  "output" : "System Default",
+  "playing" : [
+
+  ],
+  "profile" : "Sunday Service",
+  "profiles" : [
+    "Sunday Service",
+    "Youth Night"
+  ],
+  "revision" : 19,
+  "sounds" : 5,
+  "version" : "dev",
+  "volume" : 100
+}

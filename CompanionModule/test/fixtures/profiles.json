@@ -1,0 +1,16 @@
+{
+  "active" : "Sunday Service",
+  "ok" : true,
+  "profiles" : [
+    {
+      "active" : true,
+      "name" : "Sunday Service",
+      "number" : 1
+    },
+    {
+      "active" : false,
+      "name" : "Youth Night",
+      "number" : 2
+    }
+  ]
+}

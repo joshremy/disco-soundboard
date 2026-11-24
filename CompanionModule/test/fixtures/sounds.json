@@ -1,0 +1,111 @@
+{
+  "gridColumns" : 8,
+  "gridRows" : 4,
+  "ok" : true,
+  "sounds" : [
+    {
+      "color" : "pink",
+      "colorHex" : "#ED52A3",
+      "column" : 1,
+      "duration" : 2,
+      "icon" : {
+        "type" : "material",
+        "value" : "celebration"
+      },
+      "id" : "E8614F5C-00B6-4257-8B19-8096B332B4BD",
+      "key" : "Q",
+      "keyCode" : 12,
+      "libraryId" : "9507DD8B-3971-4839-AD14-7C2B486D09E4",
+      "librarySound" : "tone",
+      "loop" : false,
+      "mode" : "restart",
+      "name" : "Applause",
+      "pad" : 1,
+      "playing" : false,
+      "row" : 1,
+      "textColorHex" : "#FFFFFF"
+    },
+    {
+      "color" : "blue",
+      "colorHex" : "#3B75F2",
+      "column" : 2,
+      "duration" : 2,
+      "icon" : {
+        "type" : "material",
+        "value" : "directions_walk"
+      },
+      "id" : "96754911-E83A-4DA7-AEFF-0755FFE99E61",
+      "key" : "\/",
+      "keyCode" : 44,
+      "libraryId" : "7C91344B-6709-4EE7-9A1C-8BE8D9A26B25",
+      "librarySound" : "vorbis",
+      "loop" : false,
+      "mode" : "restart",
+      "name" : "Walk-in Music",
+      "pad" : 2,
+      "playing" : false,
+      "row" : 1,
+      "textColorHex" : "#FFFFFF"
+    },
+    {
+      "color" : "yellow",
+      "colorHex" : "#F5C933",
+      "column" : 3,
+      "duration" : 2,
+      "icon" : {
+        "type" : "material",
+        "value" : "sentiment_dissatisfied"
+      },
+      "id" : "49BF7526-415C-4637-93C2-A5BA677C0580",
+      "key" : null,
+      "keyCode" : null,
+      "libraryId" : "CA6FBF29-FB0F-4741-B885-5F204C86DAD7",
+      "librarySound" : "s24",
+      "loop" : false,
+      "mode" : "restart",
+      "name" : "Sad Trombone",
+      "pad" : 3,
+      "playing" : false,
+      "row" : 1,
+      "textColorHex" : "#141218"
+    },
+    {
+      "color" : "slate",
+      "colorHex" : "#5C6378",
+      "column" : 4,
+      "duration" : 2,
+      "icon" : null,
+      "id" : "9D4FFF33-B04D-4402-80FE-2519FD68E7E7",
+      "key" : "Space",
+      "keyCode" : 49,
+      "libraryId" : "68EB2C12-47A3-4455-9A9A-FE408E46E7D6",
+      "librarySound" : "tone",
+      "loop" : false,
+      "mode" : "restart",
+      "name" : "Countdown",
+      "pad" : 4,
+      "playing" : false,
+      "row" : 1,
+      "textColorHex" : "#FFFFFF"
+    },
+    {
+      "color" : "mint",
+      "colorHex" : "#38CCB0",
+      "column" : null,
+      "duration" : 2,
+      "icon" : null,
+      "id" : "9633B3DB-5734-463C-A1AD-C87216B95B3E",
+      "key" : "Num \/",
+      "keyCode" : 75,
+      "libraryId" : "9507DD8B-3971-4839-AD14-7C2B486D09E4",
+      "librarySound" : "tone",
+      "loop" : false,
+      "mode" : "restart",
+      "name" : "tone",
+      "pad" : null,
+      "playing" : false,
+      "row" : null,
+      "textColorHex" : "#141218"
+    }
+  ]
+}

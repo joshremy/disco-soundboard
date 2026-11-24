@@ -1,0 +1,457 @@
+import SwiftUI
+
+/// Draws peaks as mirrored bars. `range` selects which slice of the peaks (0…1) to draw.
+struct WaveformShape: Shape {
+    let peaks: [Float]
+    var range: ClosedRange<Double> = 0...1
+    var gain: Float = 1
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        guard !peaks.isEmpty, rect.width > 1 else { return path }
+        let midY = rect.midY
+        let count = Double(peaks.count)
+        let lower = max(0, min(1, range.lowerBound))
+        let upper = max(lower, min(1, range.upperBound))
+        let step: CGFloat = 2
+        var x: CGFloat = 0
+        while x < rect.width {
+            let a = lower + (upper - lower) * Double(x / rect.width)
+            let b = lower + (upper - lower) * Double(min(rect.width, x + step) / rect.width)
+            let from = Int(a * count)
+            let to = max(from + 1, Int(b * count))
+            var peak: Float = 0
+            if from < peaks.count {
+                for i in from..<min(to, peaks.count) { peak = max(peak, peaks[i]) }
+            }
+            let height = max(0.75, CGFloat(min(1, peak * gain)) * rect.height / 2)
+            path.addRect(CGRect(x: rect.minX + x, y: midY - height, width: max(1, step - 0.6), height: height * 2))
+            x += step
+        }
+        return path
+    }
+}
+
+/// Small background waveform on grid pads (only the trimmed region).
+struct MiniWaveform: View {
+    let sound: Sound
+    @Environment(DiscoController.self) private var controller
+
+    var body: some View {
+        Group {
+            if let peaks = controller.waveforms.peaks(for: sound.sourceID), !peaks.isEmpty, sound.duration > 0 {
+                WaveformShape(peaks: peaks,
+                              range: (sound.trimStart / sound.duration)...(sound.trimEnd / sound.duration),
+                              gain: Float(pow(10, sound.settings.gainDB / 20)))
+            } else {
+                Color.clear
+            }
+        }
+        .task(id: sound.sourceID) {
+            await controller.waveforms.load(sound.sourceID, library: controller.library)
+        }
+    }
+}
+
+/// The editor's waveform: drag the yellow lines to trim, the round handles to fade,
+/// pinch or use the slider to zoom, drag the overview to move around, click to listen.
+struct WaveformEditor: View {
+    /// Fine peaks across the whole file (falls back to `overviewPeaks` while loading).
+    let detailPeaks: [Float]?
+    /// Coarse peaks across the whole file, for the overview strip.
+    let overviewPeaks: [Float]?
+    let duration: Double
+    @Binding var trimStart: Double
+    @Binding var trimEnd: Double
+    @Binding var fadeIn: Double
+    @Binding var fadeOut: Double
+    var gain: Float = 1
+    var tint: Color = Theme.accent
+    /// Absolute file time of the playhead, if the sound is playing.
+    var playhead: () -> Double?
+    /// Click on the waveform: play from that time.
+    var onScrub: (Double) -> Void
+
+    @State private var zoom: Double
+    @State private var viewStart: Double
+    @State private var pinch: (zoom: Double, anchorTime: Double)?
+    @State private var activeFade: FadeEdge?
+    /// The trim point the slider and zoom buttons keep in view once the trimmed region
+    /// no longer fits: whichever was dragged last (IN to start with).
+    @State private var focusEdge: TrimEdge = .start
+
+    private enum FadeEdge { case fadeIn, fadeOut }
+    private enum TrimEdge { case start, end }
+
+    private let minimumLength = 0.01
+    private let handleHit: CGFloat = 12
+
+    init(detailPeaks: [Float]?, overviewPeaks: [Float]?, duration: Double,
+         trimStart: Binding<Double>, trimEnd: Binding<Double>,
+         fadeIn: Binding<Double>, fadeOut: Binding<Double>,
+         gain: Float = 1, tint: Color = Theme.accent,
+         playhead: @escaping () -> Double?, onScrub: @escaping (Double) -> Void,
+         initialZoom: Double = 1, initialViewStart: Double = 0) {
+        self.detailPeaks = detailPeaks
+        self.overviewPeaks = overviewPeaks
+        self.duration = duration
+        _trimStart = trimStart
+        _trimEnd = trimEnd
+        _fadeIn = fadeIn
+        _fadeOut = fadeOut
+        self.gain = gain
+        self.tint = tint
+        self.playhead = playhead
+        self.onScrub = onScrub
+        _zoom = State(initialValue: initialZoom)
+        _viewStart = State(initialValue: initialViewStart)
+    }
+
+    var body: some View {
+        VStack(spacing: 6) {
+            mainWaveform.frame(height: 120)
+            zoomBar
+            // Navigator: only needed once zoomed in.
+            if zoom > 1.001 {
+                overview.frame(height: 20)
+            }
+        }
+    }
+
+    // MARK: Geometry
+
+    /// Deepest zoom: 64× or a 50 ms window, whichever is wider.
+    private var maxZoom: Double { max(1, min(64, duration / 0.05)) }
+    private var span: Double { duration / max(1, zoom) }
+    private var viewEnd: Double { viewStart + span }
+    private var fadeInEnd: Double { min(trimEnd, trimStart + max(0, fadeIn)) }
+    private var fadeOutStart: Double { max(trimStart, trimEnd - max(0, fadeOut)) }
+
+    private func x(_ time: Double, _ width: CGFloat) -> CGFloat {
+        guard span > 0 else { return 0 }
+        return CGFloat((time - viewStart) / span) * width
+    }
+
+    private func time(_ x: CGFloat, _ width: CGFloat) -> Double {
+        min(duration, max(0, viewStart + Double(x / max(1, width)) * span))
+    }
+
+    private func clampedStart(_ start: Double, span: Double) -> Double {
+        min(max(0, start), max(0, duration - span))
+    }
+
+    /// Zooms while keeping `anchorTime` at the same spot (`fraction` across the view).
+    private func setZoom(_ value: Double, keeping anchorTime: Double, at fraction: Double) {
+        let newZoom = min(maxZoom, max(1, value))
+        let newSpan = duration / newZoom
+        zoom = newZoom
+        viewStart = clampedStart(anchorTime - fraction * newSpan, span: newSpan)
+    }
+
+    // MARK: Main waveform
+
+    private var mainWaveform: some View {
+        GeometryReader { geo in
+            let width = max(1, geo.size.width)
+            let height = geo.size.height
+            let startX = x(trimStart, width)
+            let endX = x(trimEnd, width)
+            let visibleStart = min(width, max(0, startX))
+            let visibleEnd = min(width, max(0, endX))
+            let peaks = (detailPeaks?.isEmpty == false ? detailPeaks : overviewPeaks) ?? []
+            let range = duration > 0 ? (viewStart / duration)...(min(1, viewEnd / duration)) : 0...1
+
+            ZStack(alignment: .topLeading) {
+                RoundedRectangle(cornerRadius: 8).fill(Color.black.opacity(0.35))
+
+                if !peaks.isEmpty {
+                    WaveformShape(peaks: peaks, range: range, gain: gain)
+                        .fill(Color.white.opacity(0.22))
+                    WaveformShape(peaks: peaks, range: range, gain: gain)
+                        .fill(tint)
+                        .mask(alignment: .leading) {
+                            Rectangle()
+                                .frame(width: max(0, visibleEnd - visibleStart))
+                                .offset(x: visibleStart)
+                        }
+                } else {
+                    ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+
+                // Dim what won't play.
+                Rectangle().fill(Color.black.opacity(0.45)).frame(width: visibleStart)
+                Rectangle().fill(Color.black.opacity(0.45))
+                    .frame(width: max(0, width - visibleEnd))
+                    .offset(x: visibleEnd)
+
+                fadeEnvelopes(width: width, height: height)
+
+                // Click anywhere to listen from that point.
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture { location in onScrub(time(location.x, width)) }
+
+                TimelineView(.animation(minimumInterval: 1 / 60)) { _ in
+                    if let now = playhead() {
+                        let px = x(now, width)
+                        if px >= 0 && px <= width {
+                            Rectangle()
+                                .fill(Color.white)
+                                .frame(width: 2, height: height)
+                                .shadow(color: .white.opacity(0.8), radius: 3)
+                                .offset(x: px - 1)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                }
+
+                trimHandle(.start, at: startX, width: width, height: height)
+                trimHandle(.end, at: endX, width: width, height: height)
+
+                fadeHandle(.fadeIn, at: x(fadeInEnd, width), width: width)
+                fadeHandle(.fadeOut, at: x(fadeOutStart, width), width: width)
+            }
+            .coordinateSpace(name: "wave")
+            .simultaneousGesture(pinchGesture(width: width))
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+    }
+
+    /// Shades the faded-out part of the waveform and draws the fade curves (matching the
+    /// engine's quadratic fades), mirrored above and below the centre line.
+    private func fadeEnvelopes(width: CGFloat, height: CGFloat) -> some View {
+        Canvas { context, size in
+            let mid = size.height / 2
+            let half = size.height / 2 - 3
+            func draw(from start: Double, to end: Double, rising: Bool) {
+                guard end - start > 0.0005 else { return }
+                let steps = 48
+                let points: [CGPoint] = (0...steps).map { i in
+                    let f = Double(i) / Double(steps)
+                    let gain = rising ? f * f : (1 - f) * (1 - f)
+                    return CGPoint(x: x(start + (end - start) * f, size.width), y: mid - CGFloat(gain) * half)
+                }
+                let mirrored = points.map { CGPoint(x: $0.x, y: 2 * mid - $0.y) }
+                var above = Path()
+                above.move(to: CGPoint(x: points[0].x, y: 0))
+                for point in points { above.addLine(to: point) } // addLines() would start a new subpath
+                above.addLine(to: CGPoint(x: points[steps].x, y: 0))
+                above.closeSubpath()
+                var below = Path()
+                below.move(to: CGPoint(x: points[0].x, y: size.height))
+                for point in mirrored { below.addLine(to: point) }
+                below.addLine(to: CGPoint(x: points[steps].x, y: size.height))
+                below.closeSubpath()
+                context.fill(above, with: .color(.black.opacity(0.42)))
+                context.fill(below, with: .color(.black.opacity(0.42)))
+                var curve = Path()
+                curve.addLines(points)
+                var curve2 = Path()
+                curve2.addLines(mirrored)
+                context.stroke(curve, with: .color(.white.opacity(0.85)), lineWidth: 1.5)
+                context.stroke(curve2, with: .color(.white.opacity(0.85)), lineWidth: 1.5)
+            }
+            draw(from: trimStart, to: fadeInEnd, rising: true)
+            draw(from: fadeOutStart, to: trimEnd, rising: false)
+        }
+        .frame(width: width, height: height)
+        .allowsHitTesting(false)
+    }
+
+    /// Yellow IN / OUT line. The label sits beside the line on the inside of the trimmed
+    /// region, and the line is kept on-screen at the very edges, so nothing gets cut off.
+    private func trimHandle(_ edge: TrimEdge, at x: CGFloat, width: CGFloat, height: CGFloat) -> some View {
+        let isStart = edge == .start
+        let lineX = min(max(x, 1), width - 1)
+        // Pin to the edge only when the point really is at the edge; hide it when it's
+        // scrolled out of the zoomed view.
+        let visible = x >= -2 && x <= width + 2
+        return ZStack(alignment: .topLeading) {
+            Rectangle()
+                .fill(Color.yellow)
+                .frame(width: 2, height: height)
+                .position(x: lineX, y: height / 2)
+                .allowsHitTesting(false)
+            Text(isStart ? "IN" : "OUT")
+                .font(.system(size: 8, weight: .heavy))
+                .foregroundStyle(.black)
+                .padding(.horizontal, 3)
+                .padding(.vertical, 1)
+                .background(RoundedRectangle(cornerRadius: 3).fill(Color.yellow))
+                .fixedSize()
+                .frame(width: 60, alignment: isStart ? .leading : .trailing)
+                .position(x: isStart ? lineX + 1 + 30 : lineX - 1 - 30, y: height - 9)
+                .allowsHitTesting(false)
+            // Grab area around the line.
+            Color.clear
+                .frame(width: handleHit * 2, height: height)
+                .contentShape(Rectangle())
+                .position(x: lineX, y: height / 2)
+                .onHover { inside in
+                    if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+                }
+                .help(isStart ? "Drag to trim the start" : "Drag to trim the end")
+                .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("wave")).onChanged { value in
+                    focusEdge = edge
+                    let t = time(value.location.x, width)
+                    if isStart {
+                        trimStart = min(max(0, t), trimEnd - minimumLength)
+                    } else {
+                        trimEnd = max(min(duration, t), trimStart + minimumLength)
+                    }
+                })
+        }
+        .frame(width: width, height: height)
+        .opacity(visible ? 1 : 0)
+        .allowsHitTesting(visible)
+    }
+
+    /// Round handle at the top of the waveform marking where a fade ends (in) or begins (out).
+    private func fadeHandle(_ edge: FadeEdge, at x: CGFloat, width: CGFloat) -> some View {
+        let seconds = edge == .fadeIn ? max(0, fadeIn) : max(0, fadeOut)
+        let dragging = activeFade == edge
+        return ZStack {
+            Circle().fill(Color.white).frame(width: 12, height: 12)
+            Circle().strokeBorder(tint, lineWidth: 3).frame(width: 12, height: 12)
+        }
+        .frame(width: 22, height: 22)
+        .contentShape(Rectangle())
+        .overlay(alignment: edge == .fadeIn ? .leading : .trailing) {
+            if dragging || seconds >= 0.05 {
+                Text(seconds < 0.05 ? "No fade" : String(format: "%.1fs", seconds))
+                    .font(.system(size: 9, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 1)
+                    .background(Capsule().fill(Color.black.opacity(0.6)))
+                    .fixedSize()
+                    .offset(x: edge == .fadeIn ? 22 : -22)
+                    .allowsHitTesting(false)
+            }
+        }
+        // Keep the whole circle on-screen when the fade point sits at the very edge,
+        // and hide it when the point is scrolled out of the zoomed view.
+        .offset(x: min(max(x, 11), width - 11) - 11, y: 1)
+        .opacity(x >= -2 && x <= width + 2 ? 1 : 0)
+        .allowsHitTesting(x >= -2 && x <= width + 2)
+        .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("wave"))
+            .onChanged { value in
+                activeFade = edge
+                focusEdge = edge == .fadeIn ? .start : .end
+                let t = time(value.location.x, width)
+                let length = max(0, trimEnd - trimStart)
+                if edge == .fadeIn {
+                    fadeIn = rounded(min(max(0, t - trimStart), max(0, length - max(0, fadeOut))))
+                } else {
+                    fadeOut = rounded(min(max(0, trimEnd - t), max(0, length - max(0, fadeIn))))
+                }
+            }
+            .onEnded { _ in activeFade = nil })
+        .onHover { inside in
+            if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+        }
+        .help(edge == .fadeIn ? "Drag to set the fade-in" : "Drag to set the fade-out")
+    }
+
+    private func rounded(_ seconds: Double) -> Double {
+        (seconds * 100).rounded() / 100
+    }
+
+    private func pinchGesture(width: CGFloat) -> some Gesture {
+        MagnifyGesture()
+            .onChanged { value in
+                let fraction = Double(value.startAnchor.x)
+                if pinch == nil { pinch = (zoom, viewStart + fraction * span) }
+                guard let start = pinch else { return }
+                setZoom(start.zoom * Double(value.magnification), keeping: start.anchorTime, at: fraction)
+            }
+            .onEnded { _ in pinch = nil }
+    }
+
+    // MARK: Overview & zoom controls
+
+    private var overview: some View {
+        GeometryReader { geo in
+            let width = max(1, geo.size.width)
+            let height = geo.size.height
+            ZStack(alignment: .topLeading) {
+                RoundedRectangle(cornerRadius: 4).fill(Color.black.opacity(0.3))
+                if let peaks = overviewPeaks ?? detailPeaks, !peaks.isEmpty {
+                    WaveformShape(peaks: peaks).fill(Color.white.opacity(0.25))
+                }
+                if duration > 0 {
+                    Rectangle()
+                        .fill(tint.opacity(0.3))
+                        .frame(width: max(1, width * CGFloat((trimEnd - trimStart) / duration)), height: height)
+                        .offset(x: width * CGFloat(trimStart / duration))
+                    RoundedRectangle(cornerRadius: 3)
+                        .fill(Color.white.opacity(0.1))
+                        .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(Color.white.opacity(0.9), lineWidth: 1.5))
+                        .frame(width: max(8, width / CGFloat(zoom)), height: height)
+                        .offset(x: width * CGFloat(viewStart / duration))
+                }
+            }
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0).onChanged { value in
+                let t = Double(value.location.x / width) * duration
+                viewStart = clampedStart(t - span / 2, span: span)
+            })
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 4))
+        .help("Drag to move around the zoomed-in waveform")
+    }
+
+    private var zoomBar: some View {
+        HStack(spacing: 6) {
+            Button { stepZoom(by: 0.5) } label: { Image(systemName: "minus.magnifyingglass") }
+                .buttonStyle(.borderless)
+                .disabled(zoom <= 1.001)
+                .help("Zoom out")
+            Slider(value: zoomSliderValue, in: 0...1)
+                .controlSize(.mini)
+                .help("Drag to zoom around the IN / OUT points (or pinch on the waveform)")
+            Button { stepZoom(by: 2) } label: { Image(systemName: "plus.magnifyingglass") }
+                .buttonStyle(.borderless)
+                .disabled(zoom >= maxZoom - 0.001)
+                .help("Zoom in")
+            Text(zoom < 9.95 ? String(format: "%.1f×", zoom) : String(format: "%.0f×", zoom))
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .frame(width: 36, alignment: .trailing)
+            Button("Fit") { setZoom(1, keeping: 0, at: 0) }
+                .controlSize(.small)
+                .disabled(zoom <= 1.001)
+                .help("Show the whole file")
+        }
+        .disabled(maxZoom <= 1.001)
+    }
+
+    /// Slider position 0…1 maps logarithmically to 1×…max zoom.
+    private var zoomSliderValue: Binding<Double> {
+        Binding(
+            get: { maxZoom > 1.001 ? log(zoom) / log(maxZoom) : 0 },
+            set: { position in zoomAroundTrim(to: pow(maxZoom, position)) }
+        )
+    }
+
+    private func stepZoom(by factor: Double) {
+        zoomAroundTrim(to: zoom * factor)
+    }
+
+    /// Zoom for the slider and buttons, focused on the trim points: the trimmed region
+    /// stays centred while it fills up to half the view; zooming further keeps the IN
+    /// point (a quarter of the way in) or the OUT point (three quarters) in view —
+    /// whichever was dragged last. The handover is seamless, so the view never jumps.
+    private func zoomAroundTrim(to value: Double) {
+        let newZoom = min(maxZoom, max(1, value))
+        let newSpan = duration / newZoom
+        let ratio = newSpan > 0 ? (trimEnd - trimStart) / newSpan : 0
+        let start: Double
+        switch focusEdge {
+        case .start: start = trimStart - max(0.5 - ratio / 2, 0.25) * newSpan
+        case .end: start = trimEnd - min(0.5 + ratio / 2, 0.75) * newSpan
+        }
+        zoom = newZoom
+        viewStart = clampedStart(start, span: newSpan)
+    }
+}

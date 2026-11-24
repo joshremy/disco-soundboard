@@ -1,0 +1,11 @@
+Material Symbols Rounded (variable font) by Google
+
+Downloaded 2026-11-22 from the official repository google/material-design-icons:
+  variablefont/MaterialSymbolsRounded[FILL,GRAD,opsz,wght].ttf   → MaterialSymbolsRounded.ttf
+  variablefont/MaterialSymbolsRounded[FILL,GRAD,opsz,wght].codepoints → MaterialSymbolsRounded.codepoints
+SHA-256:
+  7e74e36533ccee12c2b81e75bfcf3ccf123d3bb7e7e46d65d94445f23db0c97c  MaterialSymbolsRounded.ttf
+  a7404d9e5a1b63f496cf05ace45d386075886b5a7f123fba9f29527cb6006fde  MaterialSymbolsRounded.codepoints
+
+Licensed under the Apache License 2.0 (see LICENSE). Disco uses it for button icons and
+serves it to the web remote so icons appear there too.

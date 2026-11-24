@@ -1,0 +1,9 @@
+Unicode emoji list (UTS #51 emoji-test.txt, Emoji version 18.0)
+
+Downloaded 2026-11-22 from https://www.unicode.org/Public/emoji/latest/emoji-test.txt
+SHA-256: 8f3735cda1f92a779d78af67cf86066bb1f07143dc22f2ac29394d9bc57ab21a
+© Unicode, Inc. — Unicode License V3, full text in LICENSE.txt next to this file
+(from https://www.unicode.org/license.txt).
+
+scripts/make_emoji_list.sh turns it into emoji-list.txt (categories + emoji + names, no
+skin-tone variants), which is bundled with Disco for the button icon picker.

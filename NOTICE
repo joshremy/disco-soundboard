@@ -1,0 +1,81 @@
+Disco
+Copyright (c) 2026 North Coast Church
+Licensed under the MIT License — see LICENSE.
+
+Disco includes, bundles or builds on the third-party components below. Each keeps its own
+license; nothing here changes those licenses.
+
+================================================================================
+1. FFmpeg (bundled program)
+================================================================================
+What:     FFmpeg 9.0.2, built from the official source as a universal (Apple Silicon +
+          Intel), audio-decoding-only program
+Where:    Vendor/ffmpeg/ffmpeg — copied into Disco.app as Contents/Resources/ffmpeg
+License:  GNU Lesser General Public License, version 2.1 or later — full text in
+          Vendor/ffmpeg/COPYING.LGPLv2.1. Configured without any GPL, version-3 or
+          nonfree options, and without external libraries.
+Authors:  The FFmpeg developers — https://ffmpeg.org
+Source:   Vendor/ffmpeg/ffmpeg-9.0.2.tar.xz (the official release, unmodified), built by
+          scripts/build-ffmpeg.sh; details in Vendor/ffmpeg/SOURCE.txt
+How used: Disco runs ffmpeg as a separate program to decode audio formats macOS can't
+          read. It is not linked into Disco, so Disco's own code stays under the MIT License.
+
+================================================================================
+2. Material Symbols (bundled font)
+================================================================================
+What:     Material Symbols Rounded variable font and its codepoints list, by Google
+Where:    Vendor/material-symbols/ — copied into Disco.app; also served to the web
+          remote, and rendered into the test images in CompanionModule/test/fixtures/
+License:  Apache License 2.0 — full text in Vendor/material-symbols/LICENSE
+Source:   https://github.com/google/material-design-icons
+
+================================================================================
+3. Unicode emoji data
+================================================================================
+What:     emoji-test.txt (Unicode Technical Standard #51, Emoji 18.0), and
+          emoji-list.txt, which scripts/make_emoji_list.sh derives from it
+Where:    Vendor/unicode-emoji/ — emoji-list.txt is copied into Disco.app
+License:  Unicode License V3 — full text in Vendor/unicode-emoji/LICENSE.txt
+          Copyright © 1991-2026 Unicode, Inc.
+Source:   https://www.unicode.org/Public/emoji/latest/emoji-test.txt
+
+================================================================================
+4. Bitfocus Companion module libraries (bundled in the module package)
+================================================================================
+Disco's Companion module (CompanionModule/) is our own code, written against Bitfocus's
+published module API. Its package, CompanionModule/package/disco-soundboard-<version>.tgz
+(also copied into Disco.app), bundles these libraries. Their full license texts are in
+the package's LICENSE file; the @companion-module/base notice is also in
+CompanionModule/LICENSE, because its npm package ships without one.
+
+  @companion-module/base 1.12.1  MIT           Copyright (c) 2026 Bitfocus AS
+  ajv 8.20.0                     MIT           Copyright (c) 2015-2021 Evgeny Poberezkin
+  colord 2.14.0                  MIT           Copyright (c) 2020 Vlad Shilov
+  ejson 2.2.3                    MIT           Copyright (c) 2015 Arnout Kazemier, the Contributors
+  eventemitter3 4.0.7, 5.0.4     MIT           Copyright (c) 2014 Arnout Kazemier
+  fast-deep-equal 3.1.3          MIT           Copyright (c) 2017 Evgeny Poberezkin
+  json-schema-traverse 1.0.0     MIT           Copyright (c) 2017 Evgeny Poberezkin
+  fast-uri 3.1.9                 BSD-3-Clause  Copyright (c) 2011-2021 Gary Court;
+                                               (c) 2021-present The Fastify team
+  mimic-fn 3.1.0                 MIT           Copyright (c) Sindre Sorhus
+  nanoid 3.3.20                  MIT           Copyright 2017 Andrey Sitnik
+  p-finally 1.0.0                MIT           Copyright (c) Sindre Sorhus
+  p-queue 6.6.2                  MIT           Copyright (c) Sindre Sorhus
+  p-timeout 3.2.0, 4.1.0         MIT           Copyright (c) Sindre Sorhus
+  require-from-string 2.0.2      MIT           Copyright (c) Vsevolod Strukchinsky
+  tslib 2.9.1                    0BSD          Copyright (c) Microsoft Corporation
+
+Code adapted from Bitfocus: CompanionModule/test/mock-base.js reproduces a few values from
+@companion-module/base (MIT) — its status names, its HOSTNAME pattern and its combineRgb
+helper — so the module can be tested without Companion. It is test code and isn't part of
+the package. No code from the Bitfocus Companion application itself is included.
+
+Used only to build the package, not redistributed: @companion-module/tools 2.9.1 (MIT),
+webpack and the other npm build tools it installs, and Node.js.
+
+================================================================================
+5. Apple platform
+================================================================================
+Disco uses macOS frameworks and system fonts (including the Apple Color Emoji font and the
+system's emoji names) at run time on the user's own Mac. None of them are included in this
+repository or in Disco.app.

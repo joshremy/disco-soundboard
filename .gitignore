@@ -1,0 +1,75 @@
+# ── Build output ─────────────────────────────────────────────────────────────
+build/
+.build/
+DerivedData/
+*.app
+*.dSYM/
+*.dSYM.zip
+*.xcarchive
+*.ipa
+*.o
+*.swiftmodule
+*.swiftdoc
+
+# ── Xcode / Swift Package Manager ────────────────────────────────────────────
+xcuserdata/
+*.xcuserstate
+*.xcscmblueprint
+*.xccheckout
+*.moved-aside
+*.hmap
+timeline.xctimeline
+.swiftpm/
+
+# ── macOS ────────────────────────────────────────────────────────────────────
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+.Spotlight-V100
+.Trashes
+.fseventsd
+.TemporaryItems
+.DocumentRevisions-V100
+.VolumeIcon.icns
+.com.apple.timemachine.donotpresent
+
+# ── Local config and secrets — never commit ──────────────────────────────────
+# Disco needs no secrets today. If one is ever added, keep it in .env or the macOS
+# Keychain, and commit a .env.example with placeholder values instead.
+.env
+.env.*
+!.env.example
+*.local.xcconfig
+*.pem
+*.p8
+*.p12
+*.key
+*.cer
+*.mobileprovision
+*.provisionprofile
+.netrc
+.claude/
+
+# ── Real show data — keep production setups out of the repo ──────────────────
+# Disco keeps its Library and profiles in ~/Library/Application Support/Disco. These
+# catch copies or exports dropped into the project by mistake.
+*.discoprofile
+Library.json
+Library-*.json
+*.companionconfig
+
+# ── Companion module (Node.js) ───────────────────────────────────────────────
+# The built package in CompanionModule/package/ IS committed (Disco.app bundles it).
+CompanionModule/node_modules/
+CompanionModule/pkg/
+CompanionModule/*.tgz
+CompanionModule/package-lock.json
+CompanionModule/DEBUG-PACKAGED
+npm-debug.log*
+
+# ── Editors ──────────────────────────────────────────────────────────────────
+.vscode/
+.idea/
+*.swp
+*~

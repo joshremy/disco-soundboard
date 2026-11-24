@@ -1,0 +1,24 @@
+ffmpeg 9.0.2 for Disco — built from FFmpeg's official source, LGPL v2.1 or later
+
+Source:   ffmpeg-9.0.2.tar.xz (this folder): the official release from
+          https://ffmpeg.org/releases/ffmpeg-9.0.2.tar.xz, downloaded 2026-11-24.
+          SHA-256 8c3850283eb25fa026482078a04051e0be17347b09ef81a0849bec15a96e002e
+          (FFmpeg's PGP signature wasn't checked: the build Mac has no GPG.)
+Built by: scripts/build-ffmpeg.sh, which holds the exact configure options.
+Binary:   ffmpeg (this folder): universal (Apple Silicon + Intel), macOS 14 or later. It
+          links only to macOS's own libraries (libSystem, zlib, and the CoreFoundation,
+          CoreVideo and CoreMedia frameworks).
+
+What's in it: every FFmpeg demuxer, every built-in audio decoder, the parsers and bitstream
+filters, a few audio filters, the pcm_f32le encoder and the CAF muxer. That reads the audio
+in almost any file and converts it to 32-bit float CAF, which is all Disco asks of it (see
+Sources/Disco/Audio/AudioImporter.swift). No video decoders, no other encoders.
+
+License: LGPL v2.1 or later; full text in COPYING.LGPLv2.1, taken from the same source
+archive. It's configured without --enable-gpl, --enable-version3 or --enable-nonfree, so no
+GPL parts are included; `ffmpeg -L` confirms it. FFmpeg's LICENSE.md, inside the source
+archive, explains which parts of FFmpeg carry which license.
+
+Redistributing: ship COPYING.LGPLv2.1 with the binary, and keep the corresponding source
+(the archive in this folder plus scripts/build-ffmpeg.sh) available from the same place.
+This repository does both, and Disco.app includes the license text.
