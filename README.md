@@ -28,11 +28,50 @@ network from Bitfocus Companion, a Stream Deck, or any phone or tablet.
 ## Requirements
 
 - **To run Disco:** a Mac with **macOS 14 (Sonoma) or later**, Apple Silicon or Intel.
+  [Download a release](#download-a-release), or build it from source.
 - **To build it:** Apple's **Command Line Tools** with Swift 6 (the tools for Xcode 16 or later).
   Xcode itself works too, but isn't required.
 - **For remote control (optional):** a phone, tablet or computer with a web browser on the same
   network as the Mac.
 - **For the Companion module (optional):** Bitfocus Companion **4.0 or later**.
+
+## Download a release
+
+1. Download `Disco-<version>-macOS.zip` from the
+   [Releases page](https://github.com/joshremy/disco-soundboard/releases). It runs on Apple
+   Silicon and Intel Macs. To check the download, compare it with the `.sha256` file published
+   next to it:
+   ```bash
+   shasum -a 256 -c Disco-<version>-macOS.zip.sha256
+   ```
+2. Double-click the zip to unpack it, then drag **Disco.app** into your **Applications** folder.
+3. Open Disco. The first time, macOS will block it; see below.
+
+### The first-launch warning (Gatekeeper)
+
+Disco isn't signed with an Apple Developer ID and isn't notarized by Apple. Releases are only
+*ad-hoc* signed: the signature shows the app hasn't been changed since it was built, but it
+doesn't identify who built it, and Apple hasn't checked it. So the first time you open a
+downloaded copy, macOS stops it with a message such as "Apple could not verify 'Disco' is free
+of malware". Click **Done** (not Move to Trash), then:
+
+- **macOS 15 Sequoia or later:** open **System Settings › Privacy & Security**, scroll down to
+  **Security**, and click **Open Anyway** next to the message about Disco. Confirm in the
+  dialogs that follow: click **Open Anyway** again, and enter your password or use Touch ID.
+- **macOS 14 Sonoma:** in Finder, Control-click (or right-click) **Disco.app**, choose
+  **Open**, then click **Open** in the dialog.
+
+macOS remembers your choice, so Disco opens normally after that. Only do this for a copy you
+downloaded from this repository's Releases page. If you'd rather not, build Disco yourself
+(below): macOS doesn't block an app you built on your own Mac.
+
+If Disco opens but files that need ffmpeg (OGG, Opus, WMA…) won't import, macOS may still be
+blocking the ffmpeg program inside the app. This command removes the "downloaded from the
+internet" flag from the copy of Disco you just approved:
+
+```bash
+xattr -dr com.apple.quarantine /Applications/Disco.app
+```
 
 ## Building from source
 
@@ -51,7 +90,8 @@ scripts/build.sh
 open build/Disco.app
 ```
 
-`scripts/build.sh --install` also copies Disco to /Applications. The build only uses files in
+`scripts/build.sh --install` also copies Disco to /Applications, and
+`ARCHS="arm64 x86_64" scripts/build.sh` builds a universal app. The build only uses files in
 this repository: no downloads, accounts or keys. The ffmpeg decoder, the Material Symbols font,
 the emoji list and the prebuilt Companion module are all included.
 
@@ -249,9 +289,10 @@ what the Companion module does.
   HTTP): anyone who can reach the Mac on the network can play and stop sounds, change the volume
   and switch profiles. Use it on a network you trust, turn it off in Settings › Remote when you
   don't need it, and don't expose port 34726 to the internet.
-- **Not notarized.** A copy you build is signed only for your own Mac. To run Disco on another
-  Mac, build it there, or approve it in System Settings › Privacy & Security after macOS blocks
-  the first launch.
+- **Not signed with a Developer ID or notarized.** Releases are only ad-hoc signed, so macOS
+  blocks the first launch of a downloaded copy until you approve it; see
+  [The first-launch warning](#the-first-launch-warning-gatekeeper). A copy you build yourself
+  isn't blocked on the Mac that built it.
 - **The Mac must stay awake,** with Disco open, for remotes and Companion to work.
 - **Companion module:** needs Companion 4.0 or later, and isn't in Companion's built-in module
   list: you install it (and each update) by importing the package. It checks Disco about four
@@ -279,8 +320,8 @@ Sources/Disco/
   Remote/   HTTP parsing, RemoteServer (Network.framework listener), BonjourAdvertiser
   Views/    Keyboard & grid boards, sound editor, waveform, transport bar, settings
 CompanionModule/  Bitfocus Companion module (src/, companion/manifest.json + HELP.md, test/, package/*.tgz)
-scripts/    build.sh, build-ffmpeg.sh, build-companion-module.sh, make_icon.sh, make_emoji_list.sh,
-            make-test-tones.sh, selftest.sh (decoding), routertest.sh (end-to-end)
+scripts/    build.sh, package-release.sh, build-ffmpeg.sh, build-companion-module.sh, make_icon.sh,
+            make_emoji_list.sh, make-test-tones.sh, selftest.sh (decoding), routertest.sh (end-to-end)
 Vendor/ffmpeg/  LGPL ffmpeg (universal), its official source archive and licence (see SOURCE.txt)
 Vendor/material-symbols/, Vendor/unicode-emoji/  icon font and emoji data, with their licences
 Tests/      RouterTest and SelfTest (run by the scripts above)
@@ -302,6 +343,22 @@ node CompanionModule/test/run.js        # Companion module against recorded Disc
 ```
 
 The last one needs Node.js 18 or later; the others only need the Command Line Tools.
+
+### Making a release
+
+1. Set the version in `Resources/Info.plist`: `CFBundleShortVersionString` (e.g. `1.1.0`) and
+   `CFBundleVersion` (a build number that goes up with every release). Commit and push.
+2. Run `scripts/package-release.sh`. It builds a universal app (Apple Silicon and Intel), checks
+   it, and writes `build/release/Disco-<version>-macOS.zip` with a `.sha256` checksum. Add
+   `--dmg` to make a disk image as well.
+3. Publish it with the GitHub CLI, as a draft first so you can check it on GitHub:
+   ```bash
+   gh release create v<version> build/release/Disco-<version>-macOS.zip build/release/Disco-<version>-macOS.zip.sha256 --draft --title "Disco <version>" --notes-file release-notes.md
+   ```
+   Then publish it with `gh release edit v<version> --draft=false`.
+
+Releases are ad-hoc signed. Signing with an Apple Developer ID and notarizing, which removes
+the Gatekeeper warning, needs a paid Apple Developer Program membership.
 
 ### Rebuilding the bundled parts
 

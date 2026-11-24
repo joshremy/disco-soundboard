@@ -1,22 +1,32 @@
 #!/bin/bash
 # Builds Disco.app into ./build — needs only Apple's Command Line Tools.
-#   scripts/build.sh            release build
+#   scripts/build.sh            optimized build for this Mac's processor
 #   scripts/build.sh --install  …and copy it to /Applications
+#   ARCHS="arm64 x86_64" scripts/build.sh   universal app (Apple Silicon + Intel), for releases
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 APP="build/Disco.app"
 SDK="$(xcrun --sdk macosx --show-sdk-path 2>/dev/null)"
-ARCH="$(uname -m)"
+ARCHS=(${ARCHS:-$(uname -m)})
 EXTRA=()
 if [ -n "${MODULE_CACHE:-}" ]; then EXTRA+=(-module-cache-path "$MODULE_CACHE"); fi
 
-echo "▸ Compiling ($ARCH)…"
+echo "▸ Compiling (${ARCHS[*]})…"
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-find Sources/Disco -name '*.swift' -print0 | xargs -0 swiftc \
-  -O -parse-as-library -target "$ARCH-apple-macosx14.0" -sdk "$SDK" ${EXTRA[@]+"${EXTRA[@]}"} \
-  -o "$APP/Contents/MacOS/Disco"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" build/obj
+SLICES=()
+for arch in "${ARCHS[@]}"; do
+  find Sources/Disco -name '*.swift' -print0 | xargs -0 swiftc \
+    -O -parse-as-library -target "$arch-apple-macosx14.0" -sdk "$SDK" ${EXTRA[@]+"${EXTRA[@]}"} \
+    -o "build/obj/Disco-$arch"
+  SLICES+=("build/obj/Disco-$arch")
+done
+if [ ${#SLICES[@]} -eq 1 ]; then
+  cp "${SLICES[0]}" "$APP/Contents/MacOS/Disco"
+else
+  lipo -create "${SLICES[@]}" -output "$APP/Contents/MacOS/Disco"
+fi
 
 echo "▸ Bundling resources…"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
