@@ -45,7 +45,7 @@ xcode-select --install
 Then clone the repository and build:
 
 ```bash
-git clone <this repository's URL> Disco
+git clone https://github.com/joshremy/disco-soundboard.git Disco
 cd Disco
 scripts/build.sh
 open build/Disco.app

@@ -6,8 +6,8 @@
 	"description": "Play, stop and watch sounds on the Disco soundboard for macOS, with live pad colours, icons, timers, volume and profiles.",
 	"version": "0.0.0",
 	"license": "MIT",
-	"repository": "",
-	"bugs": "",
+	"repository": "git+https://github.com/joshremy/disco-soundboard.git",
+	"bugs": "https://github.com/joshremy/disco-soundboard/issues",
 	"maintainers": [{ "name": "Disco" }],
 	"legacyIds": [],
 	"runtime": {
