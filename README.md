@@ -20,10 +20,7 @@ network from Bitfocus Companion, a Stream Deck, or any phone or tablet.
 > are named only to describe compatibility, and all product names are trademarks of their
 > respective owners. Disco was built with AI assistance (Anthropic's Claude).
 
-<!-- Screenshot placeholders: save images in docs/screenshots/ and replace each "📸" note
-     with an image line such as ![Disco's keyboard view](docs/screenshots/keyboard-view.png) -->
-> 📸 **Screenshot placeholder:** the main window in Keyboard view, with the Library on the
-> left and the Editor on the right (`docs/screenshots/keyboard-view.png`).
+<p align="center"><img src="docs/screenshots/keyboard-view.png" alt="Disco's main window in Keyboard view, with the Library on the left, sounds on the 1 and 2 keys, and the Editor on the right"></p>
 
 ## Requirements
 
@@ -122,8 +119,7 @@ Settings › Remote.)
   twice to cut instantly). While the Editor panel is open, a click selects a sound for editing
   instead of playing it; its key still plays it.
 
-> 📸 **Screenshot placeholder:** the Grid view with a few coloured pads, one playing
-> (`docs/screenshots/grid-view.png`).
+<p align="center"><img src="docs/screenshots/grid-view.png" alt="Disco's Grid view: numbered pads, two of them holding sounds with their colour, icon, waveform and length"></p>
 
 - **Library** (left panel, Show Library / ⌃⌘S): every audio file you've added. Drag a Library sound
   onto a key or pad to make a **button** for it — the same sound can be on as many keys and pads
@@ -141,8 +137,7 @@ Settings › Remote.)
   - Profiles are files in `~/Library/Application Support/Disco/Profiles/`; deleting one moves it
     to the Trash. Opening another profile starts a fresh undo history.
 
-> 📸 **Screenshot placeholder:** the profile list opened from the top bar
-> (`docs/screenshots/profiles.png`).
+<p align="center"><img src="docs/screenshots/profiles.png" width="446" alt="The profile menu opened from the top bar, with the open profile ticked and the New, Save As, Rename, Delete, Import, Export and Show in Finder commands"></p>
 
 - **Undo / Redo** (⌘Z / ⇧⌘Z, Edit menu): adding, removing, moving, pasting, editing — nearly
   everything. Removed sounds' audio is kept until you quit, so even removals can be undone.
@@ -162,8 +157,7 @@ Settings › Remote.)
     or any of ~1,900 Apple emoji (all shown by category; one search box covers both tabs).
     Icons show on pads, keys and the web remote.
 
-> 📸 **Screenshot placeholder:** the Editor panel with the waveform, IN/OUT handles and fades
-> (`docs/screenshots/editor.png`).
+<p align="center"><img src="docs/screenshots/editor.png" width="434" alt="The Editor panel: colour, the waveform with its IN and OUT trim handles, start and end times, the When Triggered options, and volume and fades"></p>
 
 - **Settings** (⌘,): output device (send Disco to a specific interface), master volume,
   Stop All fade time, remote control, background hotkeys, ffmpeg.
@@ -196,8 +190,7 @@ Anyone who can reach the Mac on that network can control Disco; see
 
 ### iPad and phone remote
 
-> 📸 **Screenshot placeholder:** the web remote on an iPad, Grid view
-> (`docs/screenshots/ipad-remote.png`).
+<p align="center"><img src="docs/screenshots/ipad-remote.png" alt="Disco's web remote on an iPad in Grid view, with Anime WOW playing and a Stop All button"></p>
 
 1. Make sure Disco is open and the iPad (or phone) is on the same network as the Mac.
 2. Scan the QR code in Disco's **Settings › Remote** with the iPad's Camera, or type the address
@@ -220,8 +213,7 @@ Anyone who can reach the Mac on that network can control Disco; see
 
 ### Bitfocus Companion
 
-> 📸 **Screenshot placeholder:** a Stream Deck page built from the Disco module's presets
-> (`docs/screenshots/companion.png`).
+<p align="center"><img src="docs/screenshots/companion.png" width="718" alt="A Stream Deck page in Bitfocus Companion built from the Disco module's presets: sound pads with icons, Stop All, Cut All, Fade All, profile buttons and a Disco Online status key"></p>
 
 Disco comes with its own Companion module. With it, Stream Deck keys look like Disco's pads —
 colour, icon and name — light up while they play and count down the time left. It also has
