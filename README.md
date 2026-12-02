@@ -343,16 +343,18 @@ The last one needs Node.js 18 or later; the others only need the Command Line To
 
 ### Making a release
 
-1. Set the version in `Resources/Info.plist`: `CFBundleShortVersionString` (e.g. `1.1.0`) and
-   `CFBundleVersion` (a build number that goes up with every release). Commit and push.
-2. Run `scripts/package-release.sh`. It builds a universal app (Apple Silicon and Intel), checks
-   it, and writes `build/release/Disco-<version>-macOS.zip` with a `.sha256` checksum. Add
-   `--dmg` to make a disk image as well.
-3. Publish it with the GitHub CLI, as a draft first so you can check it on GitHub:
-   ```bash
-   gh release create v<version> build/release/Disco-<version>-macOS.zip build/release/Disco-<version>-macOS.zip.sha256 --draft --title "Disco <version>" --notes-file release-notes.md
-   ```
-   Then publish it with `gh release edit v<version> --draft=false`.
+GitHub builds releases for you: every push to `main` builds the universal app on a GitHub Mac
+and runs the tests (`.github/workflows/release.yml`). If the version in `Resources/Info.plist`
+hasn't been released yet, it then publishes a release `v<version>` with the zip and checksum.
+
+1. Set the version in `Resources/Info.plist`: `CFBundleShortVersionString` (e.g. `1.2.0`) and
+   `CFBundleVersion` (a build number that goes up with every release).
+2. Optionally write the release notes in `release-notes/<version>.md`.
+3. Commit and push to `main`. The release appears on the Releases page once the build and tests
+   pass (about 10 minutes); follow it on the Actions tab.
+
+To build a release zip on your own Mac instead, run `scripts/package-release.sh`. It writes
+`build/release/Disco-<version>-macOS.zip` with a `.sha256` checksum (add `--dmg` for a disk image).
 
 Releases are ad-hoc signed. Signing with an Apple Developer ID and notarizing, which removes
 the Gatekeeper warning, needs a paid Apple Developer Program membership.

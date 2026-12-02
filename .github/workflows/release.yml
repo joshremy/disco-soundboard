@@ -1,0 +1,47 @@
+# Builds Disco on a GitHub macOS machine and runs the tests on every push to main.
+# When the version in Resources/Info.plist has no release yet, it publishes one
+# (tag v<version>) with the universal app zip and its checksum. Can also be run by hand
+# from the Actions tab.
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the universal app and zip it
+        run: scripts/package-release.sh
+
+      - name: Run the tests
+        run: |
+          TONES=$(scripts/make-test-tones.sh)
+          scripts/selftest.sh "$TONES"
+          scripts/routertest.sh "$TONES"/*.wav
+
+      - name: Publish the release (if this version isn't released yet)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" Resources/Info.plist)
+          TAG="v$VERSION"
+          NAME="Disco-$VERSION-macOS"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "$TAG is already released — bump CFBundleShortVersionString to publish a new one."
+            exit 0
+          fi
+          NOTES=release-notes/$VERSION.md
+          if [ ! -f "$NOTES" ]; then
+            NOTES=notes.md
+            echo "Disco $VERSION. Ad-hoc signed, not notarized — see “Download a release” in the README." > "$NOTES"
+          fi
+          gh release create "$TAG" "build/release/$NAME.zip" "build/release/$NAME.zip.sha256" \
+            --target "$GITHUB_SHA" --title "Disco $VERSION" --notes-file "$NOTES"
