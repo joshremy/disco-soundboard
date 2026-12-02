@@ -128,9 +128,14 @@ enum KeyboardLayout {
         .key(106, "F16"), .key(64, "F17"), .key(79, "F18"), .key(80, "F19"),
     ]
 
-    private static let allKeys: [KeyDef] = functionRow + mainRows.flatMap { $0 } + navFunctionRow
-        + navRows.flatMap { $0 } + [upArrow] + arrowRow + keypadRows.flatMap { $0 } + keypadColumn
-        + [keypadEnter] + extraKeys
+    // Joined from a list of groups (one long `+` chain is too slow for some compilers to type-check).
+    private static let allKeys: [KeyDef] = {
+        let groups: [[KeyDef]] = [
+            functionRow, mainRows.flatMap { $0 }, navFunctionRow, navRows.flatMap { $0 }, [upArrow], arrowRow,
+            keypadRows.flatMap { $0 }, keypadColumn, [keypadEnter], extraKeys,
+        ]
+        return groups.flatMap { $0 }
+    }()
 
     private static let byCode: [UInt16: KeyDef] = {
         var map: [UInt16: KeyDef] = [:]
