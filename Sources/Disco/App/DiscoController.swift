@@ -462,7 +462,7 @@ final class DiscoController {
         }
     }
 
-    static let profileType = UTType(filenameExtension: ProfileStore.fileExtension, conformingTo: .json) ?? .json
+    static let profileType = UTType(filenameExtension: ProfileStore.fileExtension, conformingTo: .data) ?? .data
 
     /// Files opened with Disco (Finder, Dock): profile files open as profiles, the rest are
     /// added as sounds. A profile file already in Disco's Profiles folder just opens.
@@ -484,7 +484,7 @@ final class DiscoController {
         let panel = NSOpenPanel()
         panel.title = "Import Profile"
         panel.prompt = "Import"
-        panel.message = "Choose a Disco profile (.discoprofile). Its buttons use sounds from this Mac's Library."
+        panel.message = "Choose a Disco profile (.discoprofile). Sounds that come with it are added to your Library."
         panel.allowedContentTypes = [Self.profileType]
         panel.allowsMultipleSelection = false
         panel.begin { [weak self] response in
@@ -498,8 +498,10 @@ final class DiscoController {
             let result = try library.importProfile(from: url)
             selectedSoundID = nil
             if result.skipped > 0 {
-                alert = AlertMessage(title: "Imported “\(result.name)”",
-                                     message: "\(result.skipped) button\(result.skipped == 1 ? "" : "s") were left out because \(result.skipped == 1 ? "its sound isn't" : "their sounds aren't") in this Library.")
+                var message = "\(result.skipped) button\(result.skipped == 1 ? " was" : "s were") left out because \(result.skipped == 1 ? "its sound isn't" : "their sounds aren't") in this Library"
+                message += result.added > 0 ? " or in the file." : " or in the file. If it came from another Mac, ask for it to be exported again with “Include sounds” ticked."
+                if result.added > 0 { message += "\n\n\(result.added) sound\(result.added == 1 ? " was" : "s were") added to your Library." }
+                alert = AlertMessage(title: "Imported “\(result.name)”", message: message)
             }
         } catch {
             alert = AlertMessage(title: "Couldn't import that profile", message: error.localizedDescription)
@@ -510,14 +512,29 @@ final class DiscoController {
         let panel = NSSavePanel()
         panel.title = "Export Profile"
         panel.prompt = "Export"
-        panel.message = "Saves a copy of this profile's buttons and settings. The audio stays in Disco's Library."
+        panel.message = "Saves this profile's buttons and settings — and its sounds — in one file to share or keep."
         panel.nameFieldStringValue = name + "." + ProfileStore.fileExtension
         panel.allowedContentTypes = [Self.profileType]
+        let includeSounds = NSButton(checkboxWithTitle: "Include sounds (so it works on a Mac that doesn't have them)",
+                                     target: nil, action: nil)
+        includeSounds.state = .on
+        includeSounds.sizeToFit()
+        let accessory = NSView(frame: NSRect(x: 0, y: 0, width: includeSounds.fittingSize.width + 40, height: includeSounds.fittingSize.height + 16))
+        includeSounds.frame.origin = NSPoint(x: 20, y: 8)
+        accessory.addSubview(includeSounds)
+        panel.accessoryView = accessory
         panel.begin { [weak self] response in
             guard response == .OK, let url = panel.url else { return }
             Task { @MainActor in
                 guard let self else { return }
-                do { try self.library.exportProfile(name, to: url) } catch {
+                let includingAudio = includeSounds.state == .on
+                do {
+                    let missing = try self.library.exportProfile(name, to: url, includingAudio: includingAudio)
+                    if missing > 0 {
+                        self.alert = AlertMessage(title: "Exported “\(name)” without some sounds",
+                                                  message: "\(missing) sound\(missing == 1 ? "'s audio is" : "s' audio is") missing from this Mac, so \(missing == 1 ? "it" : "they") couldn't be included. Buttons that play \(missing == 1 ? "it" : "them") will be left out when the profile is imported elsewhere.")
+                    }
+                } catch {
                     self.alert = AlertMessage(title: "Couldn't export the profile", message: error.localizedDescription)
                 }
             }

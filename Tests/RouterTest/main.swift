@@ -432,6 +432,51 @@ MainActor.assumeIsolated {
     controller.importProfile(from: exported)
     check(library.activeProfile == "Youth Night 2" && library.sound(id: youthButton.id)?.name == "Youth Applause",
           "an exported profile imports back (as “Youth Night 2”)")
+
+    // Sharing with another Mac: the exported file carries the audio of its sounds.
+    let youthSources = Set(((try? library.profiles.read("Youth Night"))?.sounds ?? []).map(\.sourceID))
+    check(ProfilePackage.isPackage(exported) && !youthSources.isEmpty, "an exported profile includes its sounds")
+    let otherMacRoot = tmp.appendingPathComponent("disco-routertest-othermac-\(UUID().uuidString)")
+    let otherMac = SoundLibrary(rootFolder: otherMacRoot)
+    otherMac.load()
+    let shared = try? otherMac.importProfile(from: exported)
+    check(shared?.name == "Youth Night" && shared?.added == youthSources.count && shared?.skipped == 0
+          && otherMac.items.count == youthSources.count && otherMac.sound(id: youthButton.id)?.name == "Youth Applause",
+          "on a Mac without those sounds, importing adds them to its Library (\(shared?.added ?? 0) added)")
+    let sameAudio = otherMac.items.allSatisfy { item in
+        guard let original = library.item(id: item.id) else { return false }
+        return item.name == original.name && item.duration == original.duration
+            && FileManager.default.contentsEqual(atPath: otherMac.mediaURL(for: item).path, andPath: library.mediaURL(for: original).path)
+    }
+    check(sameAudio && otherMac.sounds.allSatisfy { !otherMac.isMissing($0) }, "…with identical audio, and every button plays")
+    let sharedAgain = try? otherMac.importProfile(from: exported)
+    check(sharedAgain?.name == "Youth Night 2" && sharedAgain?.added == 0 && otherMac.items.count == youthSources.count,
+          "importing it again reuses those sounds instead of duplicating them")
+    let otherMacRelaunched = SoundLibrary(rootFolder: otherMacRoot)
+    otherMacRelaunched.load()
+    check(otherMacRelaunched.items.count == youthSources.count && otherMacRelaunched.sounds.allSatisfy { !otherMacRelaunched.isMissing($0) },
+          "…and the added sounds are still there after relaunch")
+
+    let buttonsOnly = exportFolder.appendingPathComponent("Buttons Only.discoprofile")
+    try? library.exportProfile("Youth Night", to: buttonsOnly, includingAudio: false)
+    let bareRoot = tmp.appendingPathComponent("disco-routertest-bare-\(UUID().uuidString)")
+    let bare = SoundLibrary(rootFolder: bareRoot)
+    bare.load()
+    let bareImport = try? bare.importProfile(from: buttonsOnly)
+    check(!ProfilePackage.isPackage(buttonsOnly) && bareImport?.added == 0 && bareImport?.skipped == youthSources.count && bare.items.isEmpty,
+          "without “Include sounds” the file is buttons only, as before")
+
+    if let whole = try? Data(contentsOf: exported), whole.count > 100 {
+        let truncated = exportFolder.appendingPathComponent("Truncated.discoprofile")
+        try? whole.prefix(whole.count - 100).write(to: truncated)
+        var refused = false
+        do { _ = try bare.importProfile(from: truncated) } catch { refused = true }
+        let leftovers = ((try? FileManager.default.contentsOfDirectory(atPath: bare.mediaFolder.path)) ?? []).filter { $0.hasPrefix(".") }
+        check(refused && bare.items.isEmpty && bare.profileNames.count == 2 && leftovers.isEmpty,
+              "a damaged file is refused and adds nothing")
+    }
+    try? FileManager.default.removeItem(at: otherMacRoot)
+    try? FileManager.default.removeItem(at: bareRoot)
     var foreign = ProfileDocument(name: "From another Mac", sounds: [library.sounds[0]])
     var stranger = library.sounds[0]
     stranger.id = UUID()

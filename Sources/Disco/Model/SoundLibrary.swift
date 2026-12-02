@@ -381,17 +381,41 @@ final class SoundLibrary {
         revision &+= 1
     }
 
-    /// Adds a profile file (e.g. exported from Disco earlier) and opens it. Buttons whose
-    /// Library sounds aren't in this Library are left out; returns how many.
-    func importProfile(from url: URL) throws -> (name: String, skipped: Int) {
-        let data = try Data(contentsOf: url)
+    /// Adds a profile file (exported from Disco, here or on another Mac) and opens it. Sounds
+    /// that come with it and aren't in this Library yet are added to the Library; buttons
+    /// whose sounds are in neither are left out. Returns how many sounds were added and how
+    /// many buttons were left out.
+    func importProfile(from url: URL) throws -> (name: String, added: Int, skipped: Int) {
+        let fm = FileManager.default
+        let fileName = url.deletingPathExtension().lastPathComponent
         var document: ProfileDocument
-        do { document = try ProfileStore.decode(data) } catch {
-            throw ProfileError.unreadable(url.deletingPathExtension().lastPathComponent, "It isn't a Disco profile file.")
+        var added: [LibraryItem] = []
+        if ProfilePackage.isPackage(url) {
+            // Unpack next to Media/ first, so a damaged file adds nothing.
+            let staging = mediaFolder.appendingPathComponent(".importing-\(UUID().uuidString)", isDirectory: true)
+            defer { try? fm.removeItem(at: staging) }
+            do {
+                let package = try ProfilePackage.read(url, unpackingInto: staging, skipping: Set(items.map(\.id)))
+                document = package.profile
+                added = package.unpacked
+            } catch let problem as ProfilePackage.Problem {
+                throw ProfileError.unreadable(fileName, problem.localizedDescription)
+            }
+            for item in added {
+                let destination = folder(for: item.id)
+                // Left over from a removed sound (kept for Undo); the new copy replaces it.
+                try? fm.removeItem(at: destination)
+                try fm.moveItem(at: staging.appendingPathComponent(item.id.uuidString, isDirectory: true), to: destination)
+            }
+        } else {
+            let data = try Data(contentsOf: url)
+            do { document = try ProfileStore.decode(data) } catch {
+                throw ProfileError.unreadable(fileName, "It isn't a Disco profile file.")
+            }
         }
-        let base = ProfileStore.cleanName(url.deletingPathExtension().lastPathComponent)
-            ?? ProfileStore.cleanName(document.name) ?? "Imported Profile"
+        let base = ProfileStore.cleanName(fileName) ?? ProfileStore.cleanName(document.name) ?? "Imported Profile"
         let name = profiles.uniqueName(base)
+        if !added.isEmpty { items.append(contentsOf: added) }
         let known = Set(items.map(\.id))
         let skipped = document.sounds.filter { !known.contains($0.sourceID) }.count
         document.sounds.removeAll { !known.contains($0.sourceID) }
@@ -399,14 +423,32 @@ final class SoundLibrary {
         save()
         try profiles.write(document, as: name)
         try switchProfile(to: name)
-        return (name, skipped)
+        return (name, added.count, skipped)
     }
 
-    /// Writes a copy of a profile's file somewhere else (a backup, or for another Mac).
-    func exportProfile(_ name: String, to url: URL) throws {
+    /// Writes a profile to a file for another Mac (or a backup). With `includingAudio`, the
+    /// file also carries the audio of every sound its buttons play, so it works on a Mac that
+    /// doesn't have those sounds; without, it's the buttons and settings only. Returns how
+    /// many sounds were left out because their audio is missing from this Mac.
+    @discardableResult
+    func exportProfile(_ name: String, to url: URL, includingAudio: Bool = true) throws -> Int {
         guard let stored = profiles.existing(name) else { throw ProfileError.notFound(name) }
         if stored == activeProfile { save() }
-        try ProfileStore.writeSafely(try Data(contentsOf: profiles.url(for: stored)), to: url)
+        guard includingAudio else {
+            try ProfileStore.writeSafely(try Data(contentsOf: profiles.url(for: stored)), to: url)
+            return 0
+        }
+        let document = try profiles.read(stored)
+        var sounds: [(item: LibraryItem, file: URL)] = []
+        var seen = Set<UUID>()
+        var missing = 0
+        for button in document.sounds where seen.insert(button.sourceID).inserted {
+            guard let item = self.item(id: button.sourceID) else { continue }
+            let file = mediaURL(for: item)
+            if FileManager.default.fileExists(atPath: file.path) { sounds.append((item, file)) } else { missing += 1 }
+        }
+        try ProfilePackage.write(profile: document, sounds: sounds, to: url)
+        return missing
     }
 
     /// Other profiles with buttons for a Library sound, and how many each has.

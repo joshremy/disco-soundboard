@@ -132,8 +132,13 @@ Settings › Remote.)
   - Switch from the list, or with ⌥⌘1…⌥⌘9. Sounds already playing keep playing through a switch.
   - **New Profile…** starts empty; **Save Profile As…** (⇧⌘S) copies the open one under a new name.
   - Copy a button in one profile and paste it into another.
-  - **Export / Import Profile…** save or add a `.discoprofile` file (buttons and settings only —
-    the audio stays in the Library). Double-clicking one in Finder opens it in Disco.
+  - **Export Profile…** saves a `.discoprofile` file with the profile's buttons and settings
+    *and the audio of every sound they play*, so you can hand a whole soundboard to someone
+    else. Untick **Include sounds** in the save panel for a small buttons-only file.
+  - **Import Profile…** (or double-clicking a `.discoprofile` in Finder) adds it as a new
+    profile. Sounds that come with it are added to your Library; sounds you already have
+    (e.g. re-importing your own export) are reused rather than duplicated. Buttons-only files
+    from older versions still import, using sounds already in your Library.
   - Profiles are files in `~/Library/Application Support/Disco/Profiles/`; deleting one moves it
     to the Trash. Opening another profile starts a fresh undo history.
 

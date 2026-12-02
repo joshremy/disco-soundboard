@@ -102,16 +102,24 @@ struct ProfileStore {
     }
 
     static func decode(_ data: Data) throws -> ProfileDocument {
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        return try decoder.decode(ProfileDocument.self, from: data)
+        try makeDecoder().decode(ProfileDocument.self, from: data)
     }
 
     static func encode(_ document: ProfileDocument) throws -> Data {
+        try makeEncoder().encode(document)
+    }
+
+    static func makeDecoder() -> JSONDecoder {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return decoder
+    }
+
+    static func makeEncoder() -> JSONEncoder {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
-        return try encoder.encode(document)
+        return encoder
     }
 
     /// Writes to a temporary file beside `url`, then swaps it in, so a crash mid-save never
@@ -125,5 +133,173 @@ struct ProfileStore {
             try? FileManager.default.removeItem(at: temp)
             try data.write(to: url)
         }
+    }
+}
+
+// MARK: - Exported profiles with their audio
+
+/// An exported profile that carries its sounds: the profile, the Library sounds its buttons
+/// play, and each one's audio, in a single `.discoprofile` file. Import it on another Mac
+/// and the sounds are added to that Library — nothing to download or find again.
+///
+/// Layout (integers are little-endian):
+///   "DISCOPKG"                  8 bytes
+///   UInt32 format version       (1)
+///   UInt64 manifest length      followed by that many bytes of JSON (`Manifest`)
+///   each sound's audio file, back to back, in manifest order (`Entry.size` bytes each)
+///
+/// The audio is stored as-is (no compression or encoding), so writing and reading stream
+/// straight from disk to disk. Profiles in Disco's own Profiles folder stay plain JSON, and
+/// plain-JSON `.discoprofile` files (buttons only, from older versions) still import.
+enum ProfilePackage {
+    static let magic = Data("DISCOPKG".utf8)
+    static let formatVersion: UInt32 = 1
+    private static let chunkSize = 1 << 20
+
+    struct Entry: Codable {
+        var item: LibraryItem
+        /// Length of this sound's audio in the file, in bytes.
+        var size: UInt64
+    }
+
+    struct Manifest: Codable {
+        var profile: ProfileDocument
+        var sounds: [Entry]
+    }
+
+    enum Problem: LocalizedError {
+        case damaged
+        case newer
+
+        var errorDescription: String? {
+            switch self {
+            case .damaged: return "It's damaged or incomplete — try exporting it again."
+            case .newer: return "It was exported by a newer version of Disco. Update Disco to import it."
+            }
+        }
+    }
+
+    /// True if the file is a profile with its sounds (rather than a plain-JSON profile).
+    static func isPackage(_ url: URL) -> Bool {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? handle.close() }
+        return (try? handle.read(upToCount: magic.count)) == magic
+    }
+
+    /// Writes `profile` and the audio of `sounds` (a Library sound and its playable file) to
+    /// `url`, via a temporary file so a failure never leaves half a file behind.
+    static func write(profile: ProfileDocument, sounds: [(item: LibraryItem, file: URL)], to url: URL) throws {
+        let fm = FileManager.default
+        var entries: [Entry] = []
+        for sound in sounds {
+            let attributes = try fm.attributesOfItem(atPath: sound.file.path)
+            let size = (attributes[.size] as? NSNumber)?.uint64Value ?? 0
+            var item = sound.item
+            // Only the file itself travels (not any Replace File subfolder).
+            item.mediaFile = sound.file.lastPathComponent
+            entries.append(Entry(item: item, size: size))
+        }
+        let manifest = try ProfileStore.makeEncoder().encode(Manifest(profile: profile, sounds: entries))
+
+        let temp = url.deletingLastPathComponent().appendingPathComponent(".\(url.lastPathComponent).saving")
+        try? fm.removeItem(at: temp)
+        guard fm.createFile(atPath: temp.path, contents: nil) else { throw CocoaError(.fileWriteNoPermission) }
+        do {
+            let output = try FileHandle(forWritingTo: temp)
+            defer { try? output.close() }
+            var header = magic
+            header.appendInteger(formatVersion)
+            header.appendInteger(UInt64(manifest.count))
+            try output.write(contentsOf: header)
+            try output.write(contentsOf: manifest)
+            for (entry, sound) in zip(entries, sounds) {
+                let input = try FileHandle(forReadingFrom: sound.file)
+                defer { try? input.close() }
+                try copy(entry.size, from: input, to: output)
+            }
+        } catch {
+            try? fm.removeItem(at: temp)
+            throw error
+        }
+        if Foundation.rename(temp.path, url.path) != 0 {
+            try? fm.removeItem(at: temp)
+            throw CocoaError(.fileWriteUnknown)
+        }
+    }
+
+    /// Reads a package's profile, and unpacks the audio of the sounds it needs into
+    /// `staging/<id>/` — except sounds `skipping` contains (already in this Library).
+    /// Returns the profile and the Library sounds that were unpacked.
+    static func read(_ url: URL, unpackingInto staging: URL, skipping known: Set<UUID>) throws
+        -> (profile: ProfileDocument, unpacked: [LibraryItem]) {
+        let fm = FileManager.default
+        let input = try FileHandle(forReadingFrom: url)
+        defer { try? input.close() }
+        guard (try? input.read(upToCount: magic.count)) == magic else { throw Problem.damaged }
+        guard try readInteger(input, as: UInt32.self) <= formatVersion else { throw Problem.newer }
+        let length = try readInteger(input, as: UInt64.self)
+        guard length > 0, length < 64 << 20, let data = try input.read(upToCount: Int(length)), data.count == Int(length)
+        else { throw Problem.damaged }
+        let manifest: Manifest
+        do { manifest = try ProfileStore.makeDecoder().decode(Manifest.self, from: data) } catch { throw Problem.damaged }
+
+        let used = Set(manifest.profile.sounds.map(\.sourceID))
+        var handled = known
+        var unpacked: [LibraryItem] = []
+        for entry in manifest.sounds {
+            let id = entry.item.id
+            guard used.contains(id), !handled.contains(id) else {
+                try skip(entry.size, in: input)
+                continue
+            }
+            handled.insert(id)
+            let folder = staging.appendingPathComponent(id.uuidString, isDirectory: true)
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            // A fixed name (keeping a plain extension) rather than whatever the file says.
+            let ext = (entry.item.mediaFile as NSString).pathExtension
+            let plainExt = !ext.isEmpty && ext.count <= 8 && ext.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) })
+            let name = "audio." + (plainExt ? ext : "caf")
+            let file = folder.appendingPathComponent(name)
+            guard fm.createFile(atPath: file.path, contents: nil) else { throw CocoaError(.fileWriteNoPermission) }
+            let output = try FileHandle(forWritingTo: file)
+            defer { try? output.close() }
+            try copy(entry.size, from: input, to: output)
+            var item = entry.item
+            item.mediaFile = name
+            item.addedAt = Date()
+            unpacked.append(item)
+        }
+        return (manifest.profile, unpacked)
+    }
+
+    /// Copies exactly `count` bytes; a source that ends early means a damaged file.
+    private static func copy(_ count: UInt64, from input: FileHandle, to output: FileHandle) throws {
+        var remaining = count
+        while remaining > 0 {
+            let chunk = try input.read(upToCount: Int(min(remaining, UInt64(chunkSize)))) ?? Data()
+            guard !chunk.isEmpty else { throw Problem.damaged }
+            try output.write(contentsOf: chunk)
+            remaining -= UInt64(chunk.count)
+        }
+    }
+
+    private static func skip(_ count: UInt64, in input: FileHandle) throws {
+        let (target, overflow) = try input.offset().addingReportingOverflow(count)
+        guard !overflow else { throw Problem.damaged }
+        try input.seek(toOffset: target)
+    }
+
+    private static func readInteger<T: FixedWidthInteger>(_ input: FileHandle, as type: T.Type) throws -> T {
+        let size = MemoryLayout<T>.size
+        guard let data = try input.read(upToCount: size), data.count == size else { throw Problem.damaged }
+        var value: T = 0
+        for (index, byte) in data.enumerated() { value |= T(byte) << (8 * index) }
+        return value
+    }
+}
+
+private extension Data {
+    mutating func appendInteger<T: FixedWidthInteger>(_ value: T) {
+        Swift.withUnsafeBytes(of: value.littleEndian) { append(contentsOf: Array($0)) }
     }
 }
