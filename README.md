@@ -70,6 +70,17 @@ internet" flag from the copy of Disco you just approved:
 xattr -dr com.apple.quarantine /Applications/Disco.app
 ```
 
+### Updating
+
+Disco checks this repository's Releases page for a new version when it opens (at most once a
+day) and asks before installing anything. If you choose **Install and Relaunch**, it downloads
+the new zip, checks it against its `.sha256` file and its code signature, replaces itself and
+reopens. Your sounds, profiles and settings are kept. You can also choose **Disco › Check for
+Updates…**, or turn automatic checks off in **Settings › Updates**.
+
+If Disco can't replace itself (for example, it's running straight from the Downloads folder),
+it puts the new copy in Downloads for you to drag into Applications.
+
 ## Building from source
 
 Install Apple's Command Line Tools if you haven't already:

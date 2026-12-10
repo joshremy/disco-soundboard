@@ -76,6 +76,9 @@ struct WaveformEditor: View {
     @State private var viewStart: Double
     @State private var pinch: (zoom: Double, anchorTime: Double)?
     @State private var activeFade: FadeEdge?
+    /// The IN / OUT line being dragged, and how far from the line (in points) it was
+    /// grabbed, so the line moves with the pointer instead of jumping onto it.
+    @State private var trimDrag: (edge: TrimEdge, start: CGPoint, grabOffset: CGFloat)?
     /// The trim point the slider and zoom buttons keep in view once the trimmed region
     /// no longer fits: whichever was dragged last (IN to start with).
     @State private var focusEdge: TrimEdge = .start
@@ -205,8 +208,8 @@ struct WaveformEditor: View {
                     }
                 }
 
-                trimHandle(.start, at: startX, width: width, height: height)
-                trimHandle(.end, at: endX, width: width, height: height)
+                trimHandle(.start, at: startX, other: endX, width: width, height: height)
+                trimHandle(.end, at: endX, other: startX, width: width, height: height)
 
                 fadeHandle(.fadeIn, at: x(fadeInEnd, width), width: width)
                 fadeHandle(.fadeOut, at: x(fadeOutStart, width), width: width)
@@ -260,12 +263,21 @@ struct WaveformEditor: View {
 
     /// Yellow IN / OUT line. The label sits beside the line on the inside of the trimmed
     /// region, and the line is kept on-screen at the very edges, so nothing gets cut off.
-    private func trimHandle(_ edge: TrimEdge, at x: CGFloat, width: CGFloat, height: CGFloat) -> some View {
+    private func trimHandle(_ edge: TrimEdge, at x: CGFloat, other otherX: CGFloat,
+                            width: CGFloat, height: CGFloat) -> some View {
         let isStart = edge == .start
         let lineX = min(max(x, 1), width - 1)
+        let otherLineX = min(max(otherX, 1), width - 1)
+        let dragging = trimDrag?.edge == edge
         // Pin to the edge only when the point really is at the edge; hide it when it's
-        // scrolled out of the zoomed view.
-        let visible = x >= -2 && x <= width + 2
+        // scrolled out of the zoomed view (but never while it's being dragged).
+        let visible = dragging || (x >= -2 && x <= width + 2)
+        // Grab area around the line. When IN and OUT are close together their grab areas
+        // would overlap and OUT (drawn on top) would steal every click, so each one stops
+        // at the midpoint between the two lines.
+        let mid = (lineX + otherLineX) / 2
+        let grabLeft = isStart ? lineX - handleHit : max(lineX - handleHit, min(lineX - 2, mid))
+        let grabRight = isStart ? min(lineX + handleHit, max(lineX + 2, mid)) : lineX + handleHit
         return ZStack(alignment: .topLeading) {
             Rectangle()
                 .fill(Color.yellow)
@@ -282,28 +294,47 @@ struct WaveformEditor: View {
                 .frame(width: 60, alignment: isStart ? .leading : .trailing)
                 .position(x: isStart ? lineX + 1 + 30 : lineX - 1 - 30, y: height - 9)
                 .allowsHitTesting(false)
-            // Grab area around the line.
             Color.clear
-                .frame(width: handleHit * 2, height: height)
+                .frame(width: max(4, grabRight - grabLeft), height: height)
                 .contentShape(Rectangle())
-                .position(x: lineX, y: height / 2)
-                .onHover { inside in
-                    if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
-                }
+                .position(x: (grabLeft + grabRight) / 2, y: height / 2)
+                .modifier(ResizeCursor(enabled: visible, dragging: dragging))
                 .help(isStart ? "Drag to trim the start" : "Drag to trim the end")
-                .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("wave")).onChanged { value in
-                    focusEdge = edge
-                    let t = time(value.location.x, width)
-                    if isStart {
-                        trimStart = min(max(0, t), trimEnd - minimumLength)
-                    } else {
-                        trimEnd = max(min(duration, t), trimStart + minimumLength)
-                    }
-                })
+                .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("wave"))
+                    .onChanged { value in dragTrim(edge, value, width: width) }
+                    .onEnded { _ in trimDrag = nil })
         }
         .frame(width: width, height: height)
         .opacity(visible ? 1 : 0)
         .allowsHitTesting(visible)
+    }
+
+    private func dragTrim(_ edge: TrimEdge, _ value: DragGesture.Value, width: CGFloat) {
+        let isStart = edge == .start
+        if trimDrag?.edge != edge || trimDrag?.start != value.startLocation {
+            // First event of this drag: remember where on the grab area it started.
+            let lineX = x(isStart ? trimStart : trimEnd, width)
+            trimDrag = (edge, value.startLocation, lineX - value.startLocation.x)
+        }
+        focusEdge = edge
+        let pointerX = value.location.x + (trimDrag?.grabOffset ?? 0)
+        let t = min(duration, max(0, viewStart + Double(pointerX / max(1, width)) * span))
+        // Zoomed in and dragged past the edge of the view: scroll along with it, so the
+        // line never disappears from under the pointer.
+        if zoom > 1.001 {
+            if t < viewStart {
+                viewStart = clampedStart(t, span: span)
+            } else if t > viewEnd {
+                viewStart = clampedStart(t - span, span: span)
+            }
+        }
+        if isStart {
+            let newStart = min(max(0, t), trimEnd - minimumLength)
+            if abs(newStart - trimStart) > 0.000_01 { trimStart = newStart }
+        } else {
+            let newEnd = max(min(duration, t), trimStart + minimumLength)
+            if abs(newEnd - trimEnd) > 0.000_01 { trimEnd = newEnd }
+        }
     }
 
     /// Round handle at the top of the waveform marking where a fade ends (in) or begins (out).
@@ -333,7 +364,7 @@ struct WaveformEditor: View {
         // and hide it when the point is scrolled out of the zoomed view.
         .offset(x: min(max(x, 11), width - 11) - 11, y: 1)
         .opacity(x >= -2 && x <= width + 2 ? 1 : 0)
-        .allowsHitTesting(x >= -2 && x <= width + 2)
+        .allowsHitTesting(dragging || (x >= -2 && x <= width + 2))
         .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("wave"))
             .onChanged { value in
                 activeFade = edge
@@ -347,9 +378,7 @@ struct WaveformEditor: View {
                 }
             }
             .onEnded { _ in activeFade = nil })
-        .onHover { inside in
-            if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
-        }
+        .modifier(ResizeCursor(enabled: x >= -2 && x <= width + 2, dragging: dragging))
         .help(edge == .fadeIn ? "Drag to set the fade-in" : "Drag to set the fade-out")
     }
 
@@ -453,5 +482,40 @@ struct WaveformEditor: View {
         }
         zoom = newZoom
         viewStart = clampedStart(start, span: newSpan)
+    }
+}
+
+/// Shows the left-right resize pointer while hovering a handle, and keeps it for the whole
+/// drag even when the pointer runs ahead of the handle (e.g. when it stops at the other
+/// trim line). Pushes at most once and always pops what it pushed, so the pointer can't
+/// get stuck as a resize arrow or flicker back to the normal arrow mid-drag.
+private struct ResizeCursor: ViewModifier {
+    var enabled: Bool
+    var dragging: Bool
+    @State private var hovering = false
+    @State private var pushed = false
+
+    func body(content: Content) -> some View {
+        content
+            .onHover { inside in
+                hovering = inside
+                update(hovering: inside, dragging: dragging, enabled: enabled)
+            }
+            .onChange(of: dragging) { _, now in update(hovering: hovering, dragging: now, enabled: enabled) }
+            .onChange(of: enabled) { _, now in update(hovering: hovering, dragging: dragging, enabled: now) }
+            .onDisappear {
+                if pushed { NSCursor.pop(); pushed = false }
+            }
+    }
+
+    private func update(hovering: Bool, dragging: Bool, enabled: Bool) {
+        let wanted = dragging || (enabled && hovering)
+        if wanted && !pushed {
+            NSCursor.resizeLeftRight.push()
+            pushed = true
+        } else if !wanted && pushed {
+            NSCursor.pop()
+            pushed = false
+        }
     }
 }

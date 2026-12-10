@@ -35,6 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.applicationIconImage = icon
         }
         DiscoController.shared.start()
+        Updater.shared.checkOnLaunch()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -55,6 +56,10 @@ struct DiscoCommands: Commands {
     let controller: DiscoController
 
     var body: some Commands {
+        CommandGroup(after: .appInfo) {
+            Button("Check for Updates…") { Updater.shared.checkForUpdates() }
+                .disabled(Updater.shared.isBusy)
+        }
         CommandGroup(replacing: .undoRedo) {
             Button(controller.library.undoActionName.map { "Undo \($0)" } ?? "Undo") { controller.undo() }
                 .keyboardShortcut("z", modifiers: .command)

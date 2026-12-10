@@ -8,6 +8,7 @@ struct SettingsView: View {
             RemoteSettings().tabItem { Label("Remote", systemImage: "network") }
             ShortcutSettings().tabItem { Label("Shortcuts", systemImage: "keyboard") }
             FormatSettings().tabItem { Label("Formats", systemImage: "waveform") }
+            UpdateSettings().tabItem { Label("Updates", systemImage: "arrow.down.circle") }
         }
         .frame(width: 640, height: 640)
     }
@@ -420,6 +421,66 @@ private struct FormatSettings: View {
         }
         controller.settings.ffmpegPath = url.path
         loadVersion()
+    }
+}
+
+// MARK: - Updates
+
+private struct UpdateSettings: View {
+    @State private var updater = Updater.shared
+
+    var body: some View {
+        Form {
+            Section {
+                LabeledContent("Installed version") {
+                    Text(updater.currentVersion).monospacedDigit()
+                }
+                Toggle("Check for updates automatically", isOn: $updater.checksAutomatically)
+                LabeledContent("Status") { statusView }
+                HStack {
+                    Button("Open Releases Page") { NSWorkspace.shared.open(Updater.releasesPage) }
+                    Spacer()
+                    if case .available(let release) = updater.status {
+                        Button("Install \(release.version)…") { updater.offer(release) }
+                            .buttonStyle(.borderedProminent)
+                            .tint(Theme.accent)
+                    }
+                    Button("Check for Updates") { updater.checkForUpdates() }
+                        .disabled(updater.isBusy)
+                }
+            } header: {
+                Text("Software update")
+            } footer: {
+                Text("Disco looks for new releases on GitHub when it opens (at most once a day) and asks before installing anything. Updating quits Disco, replaces it with the new version and reopens it. Your sounds, profiles and settings are kept.")
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    @ViewBuilder
+    private var statusView: some View {
+        switch updater.status {
+        case .idle:
+            if let date = updater.lastChecked {
+                Text("Last checked \(date.formatted(.relative(presentation: .named)))").foregroundStyle(.secondary)
+            } else {
+                Text("Not checked yet").foregroundStyle(.secondary)
+            }
+        case .checking:
+            HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Checking…") }
+        case .upToDate:
+            Label("Disco is up to date", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+        case .available(let release):
+            Label("Version \(release.version) is available", systemImage: "arrow.down.circle.fill").foregroundStyle(Theme.accent)
+        case .downloading:
+            HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Downloading…") }
+        case .installing:
+            HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Installing…") }
+        case .failed(let message):
+            Label(message, systemImage: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 }
 
