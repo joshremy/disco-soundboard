@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-15-intel # Apple Silicon runners are often queued for a long time; the app is still universal
     steps:
       - uses: actions/checkout@v4
 
