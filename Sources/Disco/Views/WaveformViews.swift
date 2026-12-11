@@ -88,6 +88,8 @@ struct WaveformEditor: View {
 
     private let minimumLength = 0.01
     private let handleHit: CGFloat = 12
+    /// Height of the strip at the top of the waveform where the round fade handles sit.
+    private let fadeZone: CGFloat = 24
 
     init(detailPeaks: [Float]?, overviewPeaks: [Float]?, duration: Double,
          trimStart: Binding<Double>, trimEnd: Binding<Double>,
@@ -208,11 +210,14 @@ struct WaveformEditor: View {
                     }
                 }
 
-                trimHandle(.start, at: startX, other: endX, width: width, height: height)
-                trimHandle(.end, at: endX, other: startX, width: width, height: height)
+                let fadeXs = [x(fadeInEnd, width), x(fadeOutStart, width)]
+                trimHandle(.start, at: startX, other: endX, fades: fadeXs, width: width, height: height)
+                trimHandle(.end, at: endX, other: startX, fades: fadeXs, width: width, height: height)
 
-                fadeHandle(.fadeIn, at: x(fadeInEnd, width), width: width)
-                fadeHandle(.fadeOut, at: x(fadeOutStart, width), width: width)
+                fadeHandle(.fadeIn, at: fadeXs[0], width: width, height: height)
+                    .zIndex(1)
+                fadeHandle(.fadeOut, at: fadeXs[1], width: width, height: height)
+                    .zIndex(1)
             }
             .coordinateSpace(name: "wave")
             .simultaneousGesture(pinchGesture(width: width))
@@ -264,7 +269,7 @@ struct WaveformEditor: View {
     /// Yellow IN / OUT line. The label sits beside the line on the inside of the trimmed
     /// region, and the line is kept on-screen at the very edges, so nothing gets cut off.
     private func trimHandle(_ edge: TrimEdge, at x: CGFloat, other otherX: CGFloat,
-                            width: CGFloat, height: CGFloat) -> some View {
+                            fades fadeXs: [CGFloat], width: CGFloat, height: CGFloat) -> some View {
         let isStart = edge == .start
         let lineX = min(max(x, 1), width - 1)
         let otherLineX = min(max(otherX, 1), width - 1)
@@ -278,6 +283,10 @@ struct WaveformEditor: View {
         let mid = (lineX + otherLineX) / 2
         let grabLeft = isStart ? lineX - handleHit : max(lineX - handleHit, min(lineX - 2, mid))
         let grabRight = isStart ? min(lineX + handleHit, max(lineX + 2, mid)) : lineX + handleHit
+        // Leave the top strip free when a round fade handle sits near this line (as it does
+        // whenever there's no fade), so grabbing the circle sets the fade, not the trim.
+        let fadeNearby = fadeXs.contains { abs(min(max($0, 11), width - 11) - lineX) < handleHit + 11 }
+        let topInset: CGFloat = fadeNearby ? min(fadeZone, height / 2) : 0
         return ZStack(alignment: .topLeading) {
             Rectangle()
                 .fill(Color.yellow)
@@ -298,14 +307,14 @@ struct WaveformEditor: View {
             // a view as big as the whole waveform, so anything attached after it would
             // catch clicks everywhere, and OUT (drawn on top) would take IN's drags.
             Color.clear
-                .frame(width: max(4, grabRight - grabLeft), height: height)
+                .frame(width: max(4, grabRight - grabLeft), height: max(4, height - topInset))
                 .contentShape(Rectangle())
                 .modifier(ResizeCursor(enabled: visible, dragging: dragging))
                 .help(isStart ? "Drag to trim the start" : "Drag to trim the end")
                 .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("wave"))
                     .onChanged { value in dragTrim(edge, value, width: width) }
                     .onEnded { _ in trimDrag = nil })
-                .position(x: (grabLeft + grabRight) / 2, y: height / 2)
+                .position(x: (grabLeft + grabRight) / 2, y: topInset + (height - topInset) / 2)
         }
         .frame(width: width, height: height)
         .opacity(visible ? 1 : 0)
@@ -341,9 +350,10 @@ struct WaveformEditor: View {
     }
 
     /// Round handle at the top of the waveform marking where a fade ends (in) or begins (out).
-    private func fadeHandle(_ edge: FadeEdge, at x: CGFloat, width: CGFloat) -> some View {
+    private func fadeHandle(_ edge: FadeEdge, at x: CGFloat, width: CGFloat, height: CGFloat) -> some View {
         let seconds = edge == .fadeIn ? max(0, fadeIn) : max(0, fadeOut)
         let dragging = activeFade == edge
+        let onScreen = x >= -2 && x <= width + 2
         return ZStack {
             Circle().fill(Color.white).frame(width: 12, height: 12)
             Circle().strokeBorder(tint, lineWidth: 3).frame(width: 12, height: 12)
@@ -363,11 +373,8 @@ struct WaveformEditor: View {
                     .allowsHitTesting(false)
             }
         }
-        // Keep the whole circle on-screen when the fade point sits at the very edge,
-        // and hide it when the point is scrolled out of the zoomed view.
-        .offset(x: min(max(x, 11), width - 11) - 11, y: 1)
-        .opacity(x >= -2 && x <= width + 2 ? 1 : 0)
-        .allowsHitTesting(dragging || (x >= -2 && x <= width + 2))
+        // As with the trim lines, the drag, cursor and tooltip go BEFORE .position, so
+        // they only cover the circle itself.
         .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("wave"))
             .onChanged { value in
                 activeFade = edge
@@ -381,8 +388,14 @@ struct WaveformEditor: View {
                 }
             }
             .onEnded { _ in activeFade = nil })
-        .modifier(ResizeCursor(enabled: x >= -2 && x <= width + 2, dragging: dragging))
+        .modifier(ResizeCursor(enabled: onScreen, dragging: dragging))
         .help(edge == .fadeIn ? "Drag to set the fade-in" : "Drag to set the fade-out")
+        // Keep the whole circle on-screen when the fade point sits at the very edge,
+        // and hide it when the point is scrolled out of the zoomed view.
+        .position(x: min(max(x, 11), width - 11), y: 12)
+        .frame(width: width, height: height)
+        .opacity(onScreen ? 1 : 0)
+        .allowsHitTesting(dragging || onScreen)
     }
 
     private func rounded(_ seconds: Double) -> Double {
