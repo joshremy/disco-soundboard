@@ -122,7 +122,7 @@ struct PadView: View {
                     if sound.settings.reverbEnabled { Image(systemName: "dot.radiowaves.left.and.right") }
                     if sound.settings.reverse { Image(systemName: "backward.fill") }
                     if sound.settings.pitchOn || sound.settings.speedOn || sound.settings.delayEnabled
-                        || sound.settings.distortion != .off || sound.settings.toneOn {
+                        || sound.settings.distortion != .off || sound.settings.eqOn {
                         Image(systemName: "wand.and.stars")
                     }
                     Spacer(minLength: 0)

@@ -145,6 +145,14 @@ struct SoundInspectorContent: View {
                 Spacer(minLength: 8)
                 TimeField(label: "End", value: trimEndBinding)
             }
+            LabeledSlider(title: "Fade in", value: $sound.settings.fadeIn, range: 0...10, step: 0.1,
+                          display: fadeText(sound.settings.fadeIn), reset: 0)
+            LabeledSlider(title: "Fade out", value: $sound.settings.fadeOut, range: 0...10, step: 0.1,
+                          display: fadeText(sound.settings.fadeOut), reset: 0)
+            Text("Fade out also applies when you stop the sound early. Double-click a value to reset it.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
 
             HStack {
                 Text(lengthText)
@@ -278,7 +286,7 @@ struct SoundInspectorContent: View {
             analyzing = false
             guard peak > 0.000_01 else { return }
             let gain = -1 - 20 * log10(Double(peak))
-            sound.settings.gainDB = (min(12, max(-40, gain)) * 2).rounded() / 2
+            sound.settings.gainDB = (min(24, max(-40, gain)) * 2).rounded() / 2
         }
     }
 
@@ -311,12 +319,12 @@ struct SoundInspectorContent: View {
         }
     }
 
-    // MARK: Level & fades
+    // MARK: Level
 
     private var levelSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            SectionTitle("Level & fades")
-            LabeledSlider(title: "Volume", value: $sound.settings.gainDB, range: -40...12, step: 0.5,
+            SectionTitle("Level")
+            LabeledSlider(title: "Volume", value: $sound.settings.gainDB, range: -40...24, step: 0.5,
                           display: gainText(sound.settings.gainDB), reset: 0)
             HStack {
                 Spacer()
@@ -327,14 +335,12 @@ struct SoundInspectorContent: View {
             }
             LabeledSlider(title: "Pan", value: $sound.settings.pan, range: -1...1, step: 0.05,
                           display: panText(sound.settings.pan), reset: 0)
-            LabeledSlider(title: "Fade in", value: $sound.settings.fadeIn, range: 0...10, step: 0.1,
-                          display: fadeText(sound.settings.fadeIn), reset: 0)
-            LabeledSlider(title: "Fade out", value: $sound.settings.fadeOut, range: 0...10, step: 0.1,
-                          display: fadeText(sound.settings.fadeOut), reset: 0)
-            Text("Fade out also applies when you stop the sound early. Double-click a value to reset it.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            if sound.settings.gainDB > 12 {
+                Text("Big boosts can clip (distort) on loud sounds. Normalize first to see how much room there is.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
@@ -348,7 +354,7 @@ struct SoundInspectorContent: View {
 
     private func panText(_ pan: Double) -> String {
         let amount = Int((abs(pan) * 100).rounded())
-        return amount == 0 ? "Centre" : (pan < 0 ? "L \(amount)" : "R \(amount)")
+        return amount == 0 ? "Center" : (pan < 0 ? "L \(amount)" : "R \(amount)")
     }
 
     // MARK: Effects
@@ -373,15 +379,18 @@ struct SoundInspectorContent: View {
             }
             .help("On: the pitch goes up and down with the speed, like a record or tape. Off: the speed changes without changing the pitch.")
 
-            SubTitle("Tone")
-            LabeledSlider(title: "Bass", value: $sound.settings.bass, range: -12...12, step: 0.5,
-                          display: gainText(sound.settings.bass), reset: 0)
-            LabeledSlider(title: "Treble", value: $sound.settings.treble, range: -12...12, step: 0.5,
-                          display: gainText(sound.settings.treble), reset: 0)
-            LabeledSlider(title: "Low cut", value: $sound.settings.lowCut, range: 20...1000, step: 10,
-                          display: sound.settings.lowCutOn ? frequencyText(sound.settings.lowCut) : "Off", reset: 20)
-            LabeledSlider(title: "High cut", value: $sound.settings.highCut, range: 1000...20_000, step: 250,
-                          display: sound.settings.highCutOn ? frequencyText(sound.settings.highCut) : "Off", reset: 20_000)
+            HStack {
+                SubTitle("EQ")
+                Spacer()
+                Button("Reset EQ") { sound.settings.eq = EQBand.defaults }
+                    .controlSize(.small)
+                    .disabled(sound.settings.eq == EQBand.defaults)
+            }
+            EQGraphView(bands: $sound.settings.eq, tint: sound.color.color)
+            Text("Drag a numbered point to shape the sound: left / right for frequency, up / down for gain. Double-click a point to turn it on or off.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
 
             SubTitle("Echo & distortion")
             Toggle(isOn: $sound.settings.delayEnabled) {
@@ -439,10 +448,6 @@ struct SoundInspectorContent: View {
     private func pitchText(_ semitones: Double) -> String {
         let value = Int(semitones.rounded())
         return value == 0 ? "0 st" : String(format: "%+d st", value)
-    }
-
-    private func frequencyText(_ hz: Double) -> String {
-        hz >= 1000 ? String(format: "%.1f kHz", hz / 1000) : "\(Int(hz.rounded())) Hz"
     }
 
     // MARK: Shortcut

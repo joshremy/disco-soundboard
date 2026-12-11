@@ -50,17 +50,13 @@ final class AudioEngine {
         var tapeSpeed = false
         var delay: (time: Double, feedback: Double, mix: Double)? = nil
         var distortion: (style: DistortionStyle, mix: Double)? = nil
-        /// Hz, or nil for off.
-        var lowCut: Double? = nil
-        var highCut: Double? = nil
-        /// Shelf gains in dB.
-        var bass: Double = 0
-        var treble: Double = 0
+        /// The parametric EQ bands that change the sound (inactive ones left out).
+        var eq: [EQBand] = []
 
         var rate: Double { min(4, max(0.25, speed)) }
         var usesTimePitch: Bool { abs(pitch) > 0.005 || (!tapeSpeed && abs(rate - 1) > 0.005) }
         var usesVarispeed: Bool { tapeSpeed && abs(rate - 1) > 0.005 }
-        var usesTone: Bool { lowCut != nil || highCut != nil || abs(bass) > 0.05 || abs(treble) > 0.05 }
+        var usesEQ: Bool { !eq.isEmpty }
         var usesPan: Bool { abs(pan) > 0.005 }
 
         /// Roughly how long the echoes keep going after the sound stops, in seconds.
@@ -297,7 +293,7 @@ final class AudioEngine {
         var nodes: [AVAudioNode] = []
 
         let boostDB = request.gainDB > 0.01 ? Float(min(24, request.gainDB)) : 0
-        let needsStereo = effects.usesPan || effects.usesTone || effects.usesTimePitch || effects.usesVarispeed
+        let needsStereo = effects.usesPan || effects.usesEQ || effects.usesTimePitch || effects.usesVarispeed
             || effects.delay != nil || effects.distortion != nil || request.reverb != nil
         let stereo = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2)
         var converter: AVAudioMixerNode?
@@ -306,13 +302,11 @@ final class AudioEngine {
             nodes.append(mix)
             converter = mix
         }
-        if boostDB > 0 || effects.usesTone {
+        if boostDB > 0 || effects.usesEQ {
             // Player volume tops out at unity, so boosts go through an EQ's global gain.
-            let eq = AVAudioUnitEQ(numberOfBands: effects.usesTone ? 4 : 0)
+            let eq = AVAudioUnitEQ(numberOfBands: effects.eq.count)
             eq.globalGain = boostDB
-            if effects.usesTone {
-                configureTone(eq, effects)
-            }
+            configureEQ(eq, bands: effects.eq)
             nodes.append(eq)
         }
         if let distortion = effects.distortion {
@@ -416,24 +410,23 @@ final class AudioEngine {
         return buffer
     }
 
-    /// Low cut, bass shelf, treble shelf and high cut on a 4-band EQ.
-    private func configureTone(_ eq: AVAudioUnitEQ, _ effects: Effects) {
-        let bands = eq.bands
-        guard bands.count >= 4 else { return }
-        bands[0].filterType = .highPass
-        bands[0].frequency = Float(effects.lowCut ?? 20)
-        bands[0].bypass = effects.lowCut == nil
-        bands[1].filterType = .lowShelf
-        bands[1].frequency = 150
-        bands[1].gain = Float(min(12, max(-12, effects.bass)))
-        bands[1].bypass = abs(effects.bass) <= 0.05
-        bands[2].filterType = .highShelf
-        bands[2].frequency = 5_000
-        bands[2].gain = Float(min(12, max(-12, effects.treble)))
-        bands[2].bypass = abs(effects.treble) <= 0.05
-        bands[3].filterType = .lowPass
-        bands[3].frequency = Float(effects.highCut ?? 20_000)
-        bands[3].bypass = effects.highCut == nil
+    /// Sets up one AVAudioUnitEQ band per parametric EQ band.
+    private func configureEQ(_ eq: AVAudioUnitEQ, bands: [EQBand]) {
+        for (unitBand, band) in zip(eq.bands, bands) {
+            unitBand.frequency = Float(min(EQBand.frequencyRange.upperBound,
+                                           max(EQBand.frequencyRange.lowerBound, band.frequency)))
+            unitBand.gain = Float(min(EQBand.gainRange.upperBound, max(EQBand.gainRange.lowerBound, band.gain)))
+            switch band.kind {
+            case .lowCut: unitBand.filterType = .highPass
+            case .lowShelf: unitBand.filterType = .lowShelf
+            case .highShelf: unitBand.filterType = .highShelf
+            case .highCut: unitBand.filterType = .lowPass
+            case .bell:
+                unitBand.filterType = .parametric
+                unitBand.bandwidth = Float(EQMath.octaves(q: band.q))
+            }
+            unitBand.bypass = false
+        }
     }
 
     private func scheduleLoopPass(_ voice: Voice) {
@@ -631,10 +624,7 @@ extension PlaybackSettings {
         effects.tapeSpeed = tapeSpeed
         if delayEnabled { effects.delay = (delayTime, delayFeedback, delayMix) }
         if distortion != .off { effects.distortion = (distortion, distortionMix) }
-        effects.lowCut = lowCutOn ? lowCut : nil
-        effects.highCut = highCutOn ? highCut : nil
-        effects.bass = bass
-        effects.treble = treble
+        effects.eq = eq.filter(\.isActive)
         return effects
     }
 }

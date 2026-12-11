@@ -516,7 +516,7 @@ struct WaveformEditor: View {
 /// pointer runs ahead of the handle (e.g. when it stops at the other trim line). See
 /// EditCursors for the trim and fade pointers.
 /// Always pops what it pushed, so the pointer can't get stuck or flicker mid-drag.
-private struct HandleCursor: ViewModifier {
+struct HandleCursor: ViewModifier {
     var enabled: Bool
     var dragging: Bool
     var cursor: NSCursor

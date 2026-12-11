@@ -130,6 +130,56 @@ enum DistortionStyle: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+/// The shape of one EQ band.
+enum EQBandKind: String, Codable, CaseIterable {
+    case lowCut, lowShelf, bell, highShelf, highCut
+
+    var title: String {
+        switch self {
+        case .lowCut: return "Low Cut"
+        case .lowShelf: return "Low Shelf"
+        case .bell: return "Bell"
+        case .highShelf: return "High Shelf"
+        case .highCut: return "High Cut"
+        }
+    }
+
+    /// Cuts only have a frequency; shelves and bells also have a gain.
+    var hasGain: Bool { self != .lowCut && self != .highCut }
+    /// Only bells have a width (Q).
+    var hasQ: Bool { self == .bell }
+}
+
+/// One band of a button's parametric EQ.
+struct EQBand: Codable, Hashable {
+    var kind: EQBandKind
+    var enabled: Bool = false
+    /// Hz, 20 … 20 000.
+    var frequency: Double
+    /// dB, -18 … 18 (ignored by cuts).
+    var gain: Double = 0
+    /// Width of a bell, 0.3 (wide) … 10 (narrow).
+    var q: Double = 1
+
+    static let frequencyRange: ClosedRange<Double> = 20...20_000
+    static let gainRange: ClosedRange<Double> = -18...18
+    static let qRange: ClosedRange<Double> = 0.3...10
+
+    /// True when the band changes the sound.
+    var isActive: Bool { enabled && (!kind.hasGain || abs(gain) > 0.05) }
+
+    /// Low cut, low shelf, three bells, high shelf, high cut — all off to start with.
+    static let defaults: [EQBand] = [
+        EQBand(kind: .lowCut, frequency: 40),
+        EQBand(kind: .lowShelf, frequency: 120),
+        EQBand(kind: .bell, frequency: 300),
+        EQBand(kind: .bell, frequency: 1_000),
+        EQBand(kind: .bell, frequency: 3_500),
+        EQBand(kind: .highShelf, frequency: 8_000),
+        EQBand(kind: .highCut, frequency: 16_000),
+    ]
+}
+
 // MARK: - Sound
 
 struct PlaybackSettings: Codable, Hashable {
@@ -169,22 +219,16 @@ struct PlaybackSettings: Codable, Hashable {
     var delayMix: Double = 30
     var distortion: DistortionStyle = .off
     var distortionMix: Double = 100
-    /// Tone. Low cut ≤ 20 Hz and high cut ≥ 20 kHz mean off.
-    var lowCut: Double = 20
-    var highCut: Double = 20_000
-    /// Shelf gains in dB (-12 … 12).
-    var bass: Double = 0
-    var treble: Double = 0
+    /// Parametric EQ, always `EQBand.defaults.count` bands in the same order.
+    var eq: [EQBand] = EQBand.defaults
 
-    var lowCutOn: Bool { lowCut > 20.5 }
-    var highCutOn: Bool { highCut < 19_999 }
-    var toneOn: Bool { lowCutOn || highCutOn || abs(bass) > 0.05 || abs(treble) > 0.05 }
+    var eqOn: Bool { eq.contains { $0.isActive } }
     var pitchOn: Bool { abs(pitch) > 0.005 }
     var speedOn: Bool { abs(speed - 1) > 0.005 }
 
     /// True when anything `resetEffects()` would reset is changed from its default.
     var hasEffects: Bool {
-        reverbEnabled || pitchOn || speedOn || tapeSpeed || delayEnabled || distortion != .off || toneOn
+        reverbEnabled || pitchOn || speedOn || tapeSpeed || delayEnabled || distortion != .off || eq != EQBand.defaults
     }
 
     /// Puts every effect (reverb included) back to its default; trim, level and fades stay.
@@ -195,7 +239,7 @@ struct PlaybackSettings: Codable, Hashable {
         delayEnabled = d.delayEnabled; delayTime = d.delayTime
         delayFeedback = d.delayFeedback; delayMix = d.delayMix
         distortion = d.distortion; distortionMix = d.distortionMix
-        lowCut = d.lowCut; highCut = d.highCut; bass = d.bass; treble = d.treble
+        eq = d.eq
     }
 
     init() {}
@@ -206,7 +250,7 @@ struct PlaybackSettings: Codable, Hashable {
         case reverse, pan, pitch, speed, tapeSpeed
         case delayEnabled, delayTime, delayFeedback, delayMix
         case distortion, distortionMix
-        case lowCut, highCut, bass, treble
+        case eq
     }
 
     init(from decoder: Decoder) throws {
@@ -234,10 +278,8 @@ struct PlaybackSettings: Codable, Hashable {
         delayMix = c.value(.delayMix, default: d.delayMix)
         distortion = c.value(.distortion, default: d.distortion)
         distortionMix = c.value(.distortionMix, default: d.distortionMix)
-        lowCut = c.value(.lowCut, default: d.lowCut)
-        highCut = c.value(.highCut, default: d.highCut)
-        bass = c.value(.bass, default: d.bass)
-        treble = c.value(.treble, default: d.treble)
+        let bands = c.value(.eq, default: d.eq)
+        eq = bands.count == d.eq.count ? bands : d.eq
     }
 }
 
