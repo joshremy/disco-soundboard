@@ -53,33 +53,82 @@ struct SoundInspectorContent: View {
 
     var body: some View {
         let playing = controller.isPlaying(sound.id)
+        let settings = sound.settings
 
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 10) {
             header(playing: playing)
-            Divider()
-            trimSection(playing: playing)
-            Divider()
-            playbackSection
-            Divider()
-            levelSection
-            Divider()
-            effectsSection
-            Divider()
-            shortcutSection
-            Divider()
-            fileSection
-            Divider()
+                .padding(.bottom, 4)
+
+            InspectorSection("Trim & Fades", icon: "scissors", key: "trim", summary: trimSummary) {
+                trimContent(playing: playing)
+            }
+            InspectorSection("Playback", icon: "play.square", key: "playback", summary: playbackSummary) {
+                playbackContent
+            }
+            InspectorSection("Level", icon: "speaker.wave.2", key: "level", summary: levelSummary) {
+                levelContent
+            }
+            InspectorSection("Effects", icon: "wand.and.stars", key: "effects",
+                             summary: activeEffects.isEmpty ? "None" : activeEffects.joined(separator: ", "),
+                             active: settings.hasEffects) {
+                effectsContent
+            }
+            InspectorSection("Keyboard Shortcut", icon: "keyboard", key: "shortcut",
+                             summary: sound.keyCode.map { KeyboardLayout.name(for: $0) } ?? "None",
+                             expandedByDefault: false) {
+                shortcutContent
+            }
+            InspectorSection("Library Sound", icon: "music.note", key: "file",
+                             summary: controller.library.item(id: sound.sourceID)?.name ?? "Missing",
+                             expandedByDefault: false) {
+                fileContent
+            }
+
             Button(role: .destructive) {
                 controller.requestRemoval(sound.id)
             } label: {
                 Label("Remove Button…", systemImage: "trash")
             }
+            .padding(.top, 6)
             .help("Removes this key / pad. The sound stays in your Library.")
         }
         .task(id: sound.sourceID) {
             await controller.waveforms.load(sound.sourceID, library: controller.library)
             await controller.waveforms.loadDetail(sound.sourceID, library: controller.library)
         }
+    }
+
+    // MARK: Summaries (shown when a section is collapsed)
+
+    private var trimSummary: String {
+        var parts = [TimeFormat.short(sound.playDuration)]
+        if sound.isTrimmed { parts.append("trimmed") }
+        if sound.settings.fadeIn >= 0.005 || sound.settings.fadeOut >= 0.005 { parts.append("fades") }
+        return parts.joined(separator: " · ")
+    }
+
+    private var playbackSummary: String {
+        var parts = [sound.settings.mode.title]
+        if sound.settings.loop { parts.append("Loop") }
+        if sound.settings.reverse { parts.append("Backwards") }
+        if sound.settings.stopsOthers { parts.append("Stops others") }
+        return parts.joined(separator: " · ")
+    }
+
+    private var levelSummary: String {
+        let pan = abs(sound.settings.pan) > 0.005 ? " · " + panText(sound.settings.pan) : ""
+        return gainText(sound.settings.gainDB) + pan
+    }
+
+    private var activeEffects: [String] {
+        let s = sound.settings
+        var names: [String] = []
+        if s.pitchOn || s.speedOn { names.append("Pitch/Speed") }
+        if s.eqOn { names.append("EQ") }
+        if s.delayEnabled { names.append("Echo") }
+        if s.distortion != .off { names.append(s.distortion.title) }
+        if s.reverbEnabled { names.append("Reverb") }
+        return names
     }
 
     // MARK: Header
@@ -110,96 +159,99 @@ struct SoundInspectorContent: View {
         }
     }
 
-    // MARK: Trim
+    // MARK: Trim & fades
 
-    private func trimSection(playing: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            SectionTitle("Trim & fades", detail: sound.settings.reverse
-                ? "Plays backwards, so the waveform is shown back to front. Drag the yellow lines to trim and the round handles to fade. Pinch or use the slider to zoom. Click the waveform to listen from that point."
-                : "Drag the yellow lines to trim and the round handles to fade. Pinch or use the slider to zoom. Click the waveform to listen from that point.")
-            // Reversed buttons are shown back to front, so every time here is in playback
-            // order (Sound.playStart / playEnd) rather than file order.
-            let reversed = sound.settings.reverse
-            let duration = sound.duration
-            WaveformEditor(
-                detailPeaks: controller.waveforms.detailPeaks(for: sound.sourceID),
-                overviewPeaks: controller.waveforms.peaks(for: sound.sourceID),
-                duration: duration,
-                trimStart: trimStartBinding,
-                trimEnd: trimEndBinding,
-                fadeIn: $sound.settings.fadeIn,
-                fadeOut: $sound.settings.fadeOut,
-                gain: Float(pow(10, sound.settings.gainDB / 20)),
-                tint: sound.color.color,
-                reversed: reversed,
-                playhead: {
-                    guard let fileTime = controller.audio.progress(for: sound.id)?.fileTime else { return nil }
-                    return reversed ? duration - fileTime : fileTime
-                },
-                onScrub: { time in controller.preview(sound, from: min(max(time, sound.playStart), sound.playEnd)) }
-            )
-            .id(reversed) // reset zoom when flipping
+    @ViewBuilder
+    private func trimContent(playing: Bool) -> some View {
+        // Reversed buttons are shown back to front, so every time here is in playback
+        // order (Sound.playStart / playEnd) rather than file order.
+        let reversed = sound.settings.reverse
+        let duration = sound.duration
+        WaveformEditor(
+            detailPeaks: controller.waveforms.detailPeaks(for: sound.sourceID),
+            overviewPeaks: controller.waveforms.peaks(for: sound.sourceID),
+            duration: duration,
+            trimStart: trimStartBinding,
+            trimEnd: trimEndBinding,
+            fadeIn: $sound.settings.fadeIn,
+            fadeOut: $sound.settings.fadeOut,
+            gain: Float(pow(10, sound.settings.gainDB / 20)),
+            tint: sound.color.color,
+            reversed: reversed,
+            playhead: {
+                guard let fileTime = controller.audio.progress(for: sound.id)?.fileTime else { return nil }
+                return reversed ? duration - fileTime : fileTime
+            },
+            onScrub: { time in controller.preview(sound, from: min(max(time, sound.playStart), sound.playEnd)) }
+        )
+        .id(reversed) // reset zoom when flipping
 
-            HStack(alignment: .bottom) {
-                TimeField(label: "Start", value: trimStartBinding)
-                Spacer(minLength: 8)
-                TimeField(label: "End", value: trimEndBinding)
+        HStack(spacing: 6) {
+            Button {
+                if playing { controller.stopPreview(sound.id) } else { controller.preview(sound) }
+            } label: {
+                Label(playing ? "Stop" : "Preview", systemImage: playing ? "stop.fill" : "play.fill")
+                    .frame(minWidth: 64)
             }
-            LabeledSlider(title: "Fade in", value: $sound.settings.fadeIn, range: 0...10, step: 0.1,
-                          display: fadeText(sound.settings.fadeIn), reset: 0)
-            LabeledSlider(title: "Fade out", value: $sound.settings.fadeOut, range: 0...10, step: 0.1,
-                          display: fadeText(sound.settings.fadeOut), reset: 0)
-            Text("Fade out also applies when you stop the sound early. Double-click a value to reset it.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            HStack {
-                Text(lengthText)
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                Spacer()
+            .help("Play the trimmed sound with its current settings")
+            Button {
+                controller.preview(sound, from: sound.playStart, until: min(sound.playEnd, sound.playStart + 3))
+            } label: {
+                Image(systemName: "backward.end.fill")
+            }
+            .help("Play the first 3 seconds")
+            Button {
+                controller.preview(sound, from: max(sound.playStart, sound.playEnd - 3))
+            } label: {
+                Image(systemName: "forward.end.fill")
+            }
+            .help("Play the last 3 seconds")
+            Spacer(minLength: 4)
+            if analyzing { ProgressView().controlSize(.small) }
+            Menu {
+                Button("Trim Silence") { trimSilence() }
+                Button("Snap to Zero Crossings") { snapToZero() }
+                Divider()
                 Button("Reset Trim") {
                     sound.settings.trimStart = 0
                     sound.settings.trimEnd = nil
                 }
-                .controlSize(.small)
                 .disabled(!sound.isTrimmed)
+            } label: {
+                Label("Tools", systemImage: "wand.and.rays")
             }
-
-            HStack(spacing: 6) {
-                Button("Trim Silence") { trimSilence() }
-                    .help("Moves the IN and OUT points in to where the sound starts and stops (ignores anything quieter than -48 dB)")
-                Button("Snap to Zero") { snapToZero() }
-                    .help("Nudges the IN and OUT points to the nearest zero crossing, which stops clicks at the edges")
-                if analyzing { ProgressView().controlSize(.small) }
-            }
-            .controlSize(.small)
+            .fixedSize()
             .disabled(analyzing)
-
-            HStack(spacing: 6) {
-                Button {
-                    if playing { controller.stopPreview(sound.id) } else { controller.preview(sound) }
-                } label: {
-                    Label(playing ? "Stop" : "Preview", systemImage: playing ? "stop.fill" : "play.fill")
-                        .frame(minWidth: 64)
-                }
-                .help("Play the trimmed sound with its current settings")
-                Button {
-                    controller.preview(sound, from: sound.playStart, until: min(sound.playEnd, sound.playStart + 3))
-                } label: {
-                    Label("Start", systemImage: "backward.end.fill")
-                }
-                .help("Play the first 3 seconds")
-                Button {
-                    controller.preview(sound, from: max(sound.playStart, sound.playEnd - 3))
-                } label: {
-                    Label("End", systemImage: "forward.end.fill")
-                }
-                .help("Play the last 3 seconds")
-            }
-            .controlSize(.small)
+            .help("Trim Silence moves IN / OUT to where the sound starts and stops. Snap to Zero Crossings stops clicks at the edges.")
         }
+        .controlSize(.small)
+
+        Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 8) {
+            GridRow {
+                TimeField(label: "Start", value: trimStartBinding)
+                TimeField(label: "End", value: trimEndBinding)
+            }
+            GridRow {
+                TimeField(label: "Fade in", value: fadeBinding(\.fadeIn), step: 0.1, decimals: 2)
+                TimeField(label: "Fade out", value: fadeBinding(\.fadeOut), step: 0.1, decimals: 2)
+            }
+        }
+
+        Text(lengthText)
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(.secondary)
+        Text(reversed
+             ? "Plays backwards, so the waveform is shown back to front. Drag the yellow lines to trim and the round handles to fade; click to listen from a point. Fade out also applies when you stop the sound early."
+             : "Drag the yellow lines to trim and the round handles to fade; click to listen from a point. Fade out also applies when you stop the sound early.")
+            .font(.caption)
+            .foregroundStyle(.tertiary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// A fade length, 0 … 10 s, in hundredths.
+    private func fadeBinding(_ keyPath: WritableKeyPath<PlaybackSettings, Double>) -> Binding<Double> {
+        Binding(get: { sound.settings[keyPath: keyPath] },
+                set: { sound.settings[keyPath: keyPath] = (min(10, max(0, $0)) * 100).rounded() / 100 })
     }
 
     /// IN point in playback order (for reversed buttons that's the file's trim end, mirrored).
@@ -292,55 +344,51 @@ struct SoundInspectorContent: View {
 
     // MARK: Playback
 
-    private var playbackSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            SectionTitle("When triggered")
-            Picker("Mode", selection: $sound.settings.mode) {
-                ForEach(PlaybackMode.allCases) { mode in
-                    Text(mode.title).tag(mode)
-                }
+    @ViewBuilder
+    private var playbackContent: some View {
+        Picker("Mode", selection: $sound.settings.mode) {
+            ForEach(PlaybackMode.allCases) { mode in
+                Text(mode.title).tag(mode)
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            Text(sound.settings.mode.detail)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        Text(sound.settings.mode.detail)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+        Toggle(isOn: $sound.settings.loop) {
+            Label("Loop until stopped", systemImage: "repeat")
+        }
+        Toggle(isOn: $sound.settings.reverse) {
+            Label("Play backwards", systemImage: "backward")
+        }
+        Toggle(isOn: $sound.settings.stopsOthers) {
+            Label("Stop other sounds when this plays", systemImage: "speaker.slash")
                 .fixedSize(horizontal: false, vertical: true)
-            Toggle(isOn: $sound.settings.loop) {
-                Label("Loop until stopped", systemImage: "repeat")
-            }
-            Toggle(isOn: $sound.settings.reverse) {
-                Label("Play backwards", systemImage: "backward")
-            }
-            Toggle(isOn: $sound.settings.stopsOthers) {
-                Label("Stop other sounds when this plays", systemImage: "speaker.slash")
-                    .fixedSize(horizontal: false, vertical: true)
-            }
         }
     }
 
     // MARK: Level
 
-    private var levelSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            SectionTitle("Level")
-            LabeledSlider(title: "Volume", value: $sound.settings.gainDB, range: -40...24, step: 0.5,
-                          display: gainText(sound.settings.gainDB), reset: 0)
-            HStack {
-                Spacer()
-                Button("Normalize") { normalize() }
-                    .controlSize(.small)
-                    .disabled(analyzing)
-                    .help("Sets the volume so the loudest moment of the trimmed sound peaks at -1 dB")
-            }
-            LabeledSlider(title: "Pan", value: $sound.settings.pan, range: -1...1, step: 0.05,
-                          display: panText(sound.settings.pan), reset: 0)
-            if sound.settings.gainDB > 12 {
-                Text("Big boosts can clip (distort) on loud sounds. Normalize first to see how much room there is.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+    @ViewBuilder
+    private var levelContent: some View {
+        LabeledSlider(title: "Volume", value: $sound.settings.gainDB, range: -40...24, step: 0.5,
+                      display: gainText(sound.settings.gainDB), reset: 0)
+        LabeledSlider(title: "Pan", value: $sound.settings.pan, range: -1...1, step: 0.05,
+                      display: panText(sound.settings.pan), reset: 0)
+        HStack(alignment: .top) {
+            Text(sound.settings.gainDB > 12
+                 ? "Big boosts can clip (distort) loud sounds."
+                 : "Double-click a value to reset it.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 6)
+            Button("Normalize") { normalize() }
+                .controlSize(.small)
+                .disabled(analyzing)
+                .help("Sets the volume so the loudest moment of the trimmed sound peaks at -1 dB")
         }
     }
 
@@ -359,72 +407,77 @@ struct SoundInspectorContent: View {
 
     // MARK: Effects
 
-    private var effectsSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                SectionTitle("Effects")
-                Spacer()
-                Button("Reset Effects") { sound.settings.resetEffects() }
-                    .controlSize(.small)
-                    .disabled(!sound.settings.hasEffects)
-            }
-
-            SubTitle("Pitch & speed")
+    @ViewBuilder
+    private var effectsContent: some View {
+        let s = sound.settings
+        InspectorSection("Pitch & Speed", icon: "tuningfork", key: "fx.pitch", style: .nested,
+                         summary: s.pitchOn || s.speedOn
+                            ? "\(pitchText(s.pitch)) · \(String(format: "%.2f×", s.speed))" : "Off",
+                         active: s.pitchOn || s.speedOn, expandedByDefault: false) {
             LabeledSlider(title: "Pitch", value: $sound.settings.pitch, range: -12...12, step: 1,
-                          display: pitchText(sound.settings.pitch), reset: 0)
+                          display: pitchText(s.pitch), reset: 0)
             LabeledSlider(title: "Speed", value: $sound.settings.speed, range: 0.5...2, step: 0.05,
-                          display: String(format: "%.2f×", sound.settings.speed), reset: 1)
+                          display: String(format: "%.2f×", s.speed), reset: 1)
             Toggle(isOn: $sound.settings.tapeSpeed) {
                 Label("Tape-style speed", systemImage: "recordingtape")
             }
             .help("On: the pitch goes up and down with the speed, like a record or tape. Off: the speed changes without changing the pitch.")
+        }
 
-            HStack {
-                SubTitle("EQ")
-                Spacer()
+        InspectorSection("EQ", icon: "slider.vertical.3", key: "fx.eq", style: .nested,
+                         summary: s.eqOn ? "\(s.eq.filter(\.isActive).count) bands" : "Off",
+                         active: s.eqOn, expandedByDefault: false) {
+            EQGraphView(bands: $sound.settings.eq, tint: sound.color.color)
+            HStack(alignment: .top) {
+                Text("Drag a point: left / right for frequency, up / down for gain. Double-click to turn it on or off.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 6)
                 Button("Reset EQ") { sound.settings.eq = EQBand.defaults }
                     .controlSize(.small)
-                    .disabled(sound.settings.eq == EQBand.defaults)
+                    .disabled(s.eq == EQBand.defaults)
             }
-            EQGraphView(bands: $sound.settings.eq, tint: sound.color.color)
-            Text("Drag a numbered point to shape the sound: left / right for frequency, up / down for gain. Double-click a point to turn it on or off.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+        }
 
-            SubTitle("Echo & distortion")
-            Toggle(isOn: $sound.settings.delayEnabled) {
-                Label("Echo", systemImage: "wave.3.right")
-            }
-            if sound.settings.delayEnabled {
+        InspectorSection("Echo", icon: "wave.3.right", key: "fx.echo", style: .nested,
+                         summary: s.delayEnabled ? String(format: "%.2f s", s.delayTime) : "Off",
+                         active: s.delayEnabled, expandedByDefault: false) {
+            Toggle("Echo on", isOn: $sound.settings.delayEnabled)
+            Group {
                 LabeledSlider(title: "Time", value: $sound.settings.delayTime, range: 0.05...2, step: 0.01,
-                              display: String(format: "%.2f s", sound.settings.delayTime), reset: 0.3)
+                              display: String(format: "%.2f s", s.delayTime), reset: 0.3)
                 LabeledSlider(title: "Repeats", value: $sound.settings.delayFeedback, range: 0...90, step: 1,
-                              display: "\(Int(sound.settings.delayFeedback.rounded()))%", reset: 35)
+                              display: "\(Int(s.delayFeedback.rounded()))%", reset: 35)
                 LabeledSlider(title: "Mix", value: $sound.settings.delayMix, range: 0...100, step: 1,
-                              display: "\(Int(sound.settings.delayMix.rounded()))%", reset: 30)
+                              display: "\(Int(s.delayMix.rounded()))%", reset: 30)
             }
+            .disabled(!s.delayEnabled)
+        }
+
+        InspectorSection("Distortion", icon: "bolt.horizontal", key: "fx.distortion", style: .nested,
+                         summary: s.distortion.title,
+                         active: s.distortion != .off, expandedByDefault: false) {
             HStack(spacing: 8) {
-                Label("Distortion", systemImage: "bolt.horizontal")
-                Spacer(minLength: 4)
-                Picker("Distortion", selection: $sound.settings.distortion) {
+                Text("Style").frame(width: 58, alignment: .leading)
+                Picker("Style", selection: $sound.settings.distortion) {
                     ForEach(DistortionStyle.allCases) { style in
                         Text(style.title).tag(style)
                     }
                 }
                 .labelsHidden()
                 .controlSize(.small)
-                .fixedSize()
             }
-            if sound.settings.distortion != .off {
-                LabeledSlider(title: "Mix", value: $sound.settings.distortionMix, range: 0...100, step: 1,
-                              display: "\(Int(sound.settings.distortionMix.rounded()))%", reset: 100)
-            }
+            LabeledSlider(title: "Mix", value: $sound.settings.distortionMix, range: 0...100, step: 1,
+                          display: "\(Int(s.distortionMix.rounded()))%", reset: 100)
+                .disabled(s.distortion == .off)
+        }
 
-            Toggle(isOn: $sound.settings.reverbEnabled) {
-                Label("Reverb", systemImage: "dot.radiowaves.left.and.right")
-            }
-            if sound.settings.reverbEnabled {
+        InspectorSection("Reverb", icon: "dot.radiowaves.left.and.right", key: "fx.reverb", style: .nested,
+                         summary: s.reverbEnabled ? s.reverbSpace.title : "Off",
+                         active: s.reverbEnabled, expandedByDefault: false) {
+            Toggle("Reverb on", isOn: $sound.settings.reverbEnabled)
+            Group {
                 HStack(spacing: 8) {
                     Text("Space").frame(width: 58, alignment: .leading)
                     Picker("Space", selection: $sound.settings.reverbSpace) {
@@ -436,12 +489,21 @@ struct SoundInspectorContent: View {
                     .controlSize(.small)
                 }
                 LabeledSlider(title: "Mix", value: $sound.settings.reverbMix, range: 0...100, step: 1,
-                              display: "\(Int(sound.settings.reverbMix.rounded()))%", reset: 30)
+                              display: "\(Int(s.reverbMix.rounded()))%", reset: 30)
             }
-            Text("Echoes and the reverb tail ring out naturally after the sound stops; press Stop All twice to cut them. Effects apply the next time the sound plays.")
+            .disabled(!s.reverbEnabled)
+        }
+
+        HStack(alignment: .top) {
+            Text("Effects apply the next time the sound plays. Echoes and reverb ring out after it stops; press Stop All twice to cut them.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 6)
+            Button("Reset All") { sound.settings.resetEffects() }
+                .controlSize(.small)
+                .disabled(!s.hasEffects)
+                .help("Turns every effect off and puts its settings back to the defaults")
         }
     }
 
@@ -452,49 +514,45 @@ struct SoundInspectorContent: View {
 
     // MARK: Shortcut
 
-    private var shortcutSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            SectionTitle("Keyboard shortcut")
-            HotkeyRecorder(keyCode: Binding(
-                get: { sound.keyCode },
-                // Same as dropping onto a key: if another button had it, they swap keys.
-                set: { controller.library.assignKey($0, to: sound.id) }
-            ), allowsClear: sound.gridIndex != nil)
-            Text(sound.gridIndex == nil
-                 ? "This button is only on the keyboard. Add it to the grid if you want to remove its key."
-                 : "If another button already uses that key, the two swap keys.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
+    @ViewBuilder
+    private var shortcutContent: some View {
+        HotkeyRecorder(keyCode: Binding(
+            get: { sound.keyCode },
+            // Same as dropping onto a key: if another button had it, they swap keys.
+            set: { controller.library.assignKey($0, to: sound.id) }
+        ), allowsClear: sound.gridIndex != nil)
+        Text(sound.gridIndex == nil
+             ? "This button is only on the keyboard. Add it to the grid if you want to remove its key."
+             : "If another button already uses that key, the two swap keys.")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     // MARK: Library sound
 
-    private var fileSection: some View {
+    @ViewBuilder
+    private var fileContent: some View {
         let item = controller.library.item(id: sound.sourceID)
         let users = controller.library.sounds(using: sound.sourceID).count
-        return VStack(alignment: .leading, spacing: 8) {
-            SectionTitle("Library sound")
-            if let item {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(item.name).lineLimit(1).truncationMode(.middle)
-                    Text("\(item.sourceFormat) · \(TimeFormat.precise(item.duration)) · \(Int(item.sampleRate)) Hz · \(item.channelDescription)")
-                        .font(.caption).foregroundStyle(.secondary)
-                    Text(users == 1 ? "Only this button uses it." : "\(users) buttons use it — each with its own settings.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                HStack {
-                    Button("Show in Library") { controller.editLibraryItem(item.id) }
-                    Button("Replace File…") { replaceFile(itemID: item.id, users: users) }
-                        .disabled(replacing)
-                        .help(users > 1 ? "Changes the audio for all \(users) buttons that use this sound" : "Use a different audio file")
-                    if replacing { ProgressView().controlSize(.small) }
-                }
-                .controlSize(.small)
-            } else {
-                Text("This button's Library sound is missing.").font(.caption).foregroundStyle(.orange)
+        if let item {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.name).lineLimit(1).truncationMode(.middle)
+                Text("\(item.sourceFormat) · \(TimeFormat.precise(item.duration)) · \(Int(item.sampleRate)) Hz · \(item.channelDescription)")
+                    .font(.caption).foregroundStyle(.secondary)
+                Text(users == 1 ? "Only this button uses it." : "\(users) buttons use it — each with its own settings.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
+            HStack {
+                Button("Show in Library") { controller.editLibraryItem(item.id) }
+                Button("Replace File…") { replaceFile(itemID: item.id, users: users) }
+                    .disabled(replacing)
+                    .help(users > 1 ? "Changes the audio for all \(users) buttons that use this sound" : "Use a different audio file")
+                if replacing { ProgressView().controlSize(.small) }
+            }
+            .controlSize(.small)
+        } else {
+            Text("This button's Library sound is missing.").font(.caption).foregroundStyle(.orange)
         }
     }
 
@@ -671,42 +729,80 @@ struct LibraryItemInspector: View {
 
 // MARK: - Pieces
 
-private struct SectionTitle: View {
-    let title: String
-    var detail: String?
+/// A collapsible card in the editor. Remembers whether it's open (per section, for every
+/// button), and shows a one-line summary while closed so you can see what's set without
+/// opening it. `.nested` is the smaller style used for each effect inside Effects.
+private struct InspectorSection<Content: View>: View {
+    enum Style { case section, nested }
 
-    init(_ title: String, detail: String? = nil) {
+    let title: String
+    let icon: String
+    let style: Style
+    let summary: String?
+    let active: Bool
+    let content: Content
+    @AppStorage private var expanded: Bool
+
+    init(_ title: String, icon: String, key: String, style: Style = .section, summary: String? = nil,
+         active: Bool = false, expandedByDefault: Bool = true, @ViewBuilder content: () -> Content) {
         self.title = title
-        self.detail = detail
+        self.icon = icon
+        self.style = style
+        self.summary = summary
+        self.active = active
+        self.content = content()
+        _expanded = AppStorage(wrappedValue: expandedByDefault, "inspector.section.\(key)")
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title.uppercased())
-                .font(.system(size: 11, weight: .bold))
-                .tracking(0.8)
-                .foregroundStyle(.secondary)
-            if let detail {
-                Text(detail)
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
-                    .fixedSize(horizontal: false, vertical: true)
+        let nested = style == .nested
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.15)) { expanded.toggle() }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: icon)
+                        .font(.system(size: nested ? 11 : 12, weight: .semibold))
+                        .foregroundStyle(active ? Theme.accent : Color.secondary)
+                        .frame(width: 18)
+                    Text(title)
+                        .font(.system(size: nested ? 12 : 13, weight: .semibold))
+                    if active {
+                        Circle().fill(Theme.accent).frame(width: 6, height: 6)
+                            .help("On")
+                    }
+                    Spacer(minLength: 6)
+                    if !expanded, let summary {
+                        Text(summary)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(.tertiary)
+                        .rotationEffect(.degrees(expanded ? 90 : 0))
+                }
+                .padding(.horizontal, nested ? 10 : 12)
+                .padding(.vertical, nested ? 8 : 10)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(expanded ? "Hide \(title)" : "Show \(title)")
+
+            if expanded {
+                VStack(alignment: .leading, spacing: 10) {
+                    content
+                }
+                .padding(.horizontal, nested ? 10 : 12)
+                .padding(.bottom, nested ? 10 : 12)
             }
         }
-    }
-}
-
-/// A small heading inside a section.
-private struct SubTitle: View {
-    let title: String
-
-    init(_ title: String) { self.title = title }
-
-    var body: some View {
-        Text(title)
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(.secondary)
-            .padding(.top, 2)
+        .background(RoundedRectangle(cornerRadius: nested ? 8 : 10)
+            .fill(Color.white.opacity(nested ? 0.035 : 0.045)))
+        .overlay(RoundedRectangle(cornerRadius: nested ? 8 : 10)
+            .strokeBorder(Color.white.opacity(0.07), lineWidth: 1))
     }
 }
 
@@ -732,21 +828,23 @@ private struct ColorSwatches: View {
 private struct TimeField: View {
     let label: String
     @Binding var value: Double
+    var step: Double = 0.01
+    var decimals: Int = 3
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(label).font(.caption).foregroundStyle(.secondary)
             HStack(spacing: 2) {
-                TextField(label, value: $value, format: .number.precision(.fractionLength(3)))
+                TextField(label, value: $value, format: .number.precision(.fractionLength(decimals)))
                     .textFieldStyle(.roundedBorder)
                     .font(.callout.monospacedDigit())
-                    .frame(width: 72)
+                    .frame(width: 68)
                     .multilineTextAlignment(.trailing)
                 Text("s").font(.caption).foregroundStyle(.secondary)
-                Stepper("", value: $value, step: 0.01)
+                Stepper("", value: $value, step: step)
                     .labelsHidden()
                     .controlSize(.small)
-                    .help("Nudge by 10 ms")
+                    .help(step < 0.05 ? "Nudge by 10 ms" : String(format: "Nudge by %.1f s", step))
             }
         }
     }
