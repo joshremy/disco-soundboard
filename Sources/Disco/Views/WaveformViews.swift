@@ -309,7 +309,7 @@ struct WaveformEditor: View {
             Color.clear
                 .frame(width: max(4, grabRight - grabLeft), height: max(4, height - topInset))
                 .contentShape(Rectangle())
-                .modifier(ResizeCursor(enabled: visible, dragging: dragging))
+                .modifier(HandleCursor(enabled: visible, dragging: dragging))
                 .help(isStart ? "Drag to trim the start" : "Drag to trim the end")
                 .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("wave"))
                     .onChanged { value in dragTrim(edge, value, width: width) }
@@ -388,7 +388,8 @@ struct WaveformEditor: View {
                 }
             }
             .onEnded { _ in activeFade = nil })
-        .modifier(ResizeCursor(enabled: onScreen, dragging: dragging))
+        .modifier(HandleCursor(enabled: onScreen, dragging: dragging,
+                                  hover: .openHand, drag: .closedHand))
         .help(edge == .fadeIn ? "Drag to set the fade-in" : "Drag to set the fade-out")
         // Keep the whole circle on-screen when the fade point sits at the very edge,
         // and hide it when the point is scrolled out of the zoomed view.
@@ -501,15 +502,17 @@ struct WaveformEditor: View {
     }
 }
 
-/// Shows the left-right resize pointer while hovering a handle, and keeps it for the whole
-/// drag even when the pointer runs ahead of the handle (e.g. when it stops at the other
-/// trim line). Pushes at most once and always pops what it pushed, so the pointer can't
-/// get stuck as a resize arrow or flicker back to the normal arrow mid-drag.
-private struct ResizeCursor: ViewModifier {
+/// Shows `hover` while the pointer is over a handle and `drag` for the whole drag, even when
+/// the pointer runs ahead of the handle (e.g. when it stops at the other trim line). Trim
+/// lines use the left-right resize pointer; fade handles use an open / closed hand.
+/// Always pops what it pushed, so the pointer can't get stuck or flicker mid-drag.
+private struct HandleCursor: ViewModifier {
     var enabled: Bool
     var dragging: Bool
+    var hover: NSCursor = .resizeLeftRight
+    var drag: NSCursor = .resizeLeftRight
     @State private var hovering = false
-    @State private var pushed = false
+    @State private var pushed: NSCursor?
 
     func body(content: Content) -> some View {
         content
@@ -520,18 +523,17 @@ private struct ResizeCursor: ViewModifier {
             .onChange(of: dragging) { _, now in update(hovering: hovering, dragging: now, enabled: enabled) }
             .onChange(of: enabled) { _, now in update(hovering: hovering, dragging: dragging, enabled: now) }
             .onDisappear {
-                if pushed { NSCursor.pop(); pushed = false }
+                if pushed != nil { NSCursor.pop(); pushed = nil }
             }
     }
 
     private func update(hovering: Bool, dragging: Bool, enabled: Bool) {
-        let wanted = dragging || (enabled && hovering)
-        if wanted && !pushed {
-            NSCursor.resizeLeftRight.push()
-            pushed = true
-        } else if !wanted && pushed {
-            NSCursor.pop()
-            pushed = false
+        let wanted: NSCursor? = dragging ? drag : (enabled && hovering ? hover : nil)
+        if pushed === wanted { return }
+        if pushed != nil { NSCursor.pop(); pushed = nil }
+        if let wanted {
+            wanted.push()
+            pushed = wanted
         }
     }
 }
