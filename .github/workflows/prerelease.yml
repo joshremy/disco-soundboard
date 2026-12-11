@@ -1,0 +1,44 @@
+# Builds Disco on a GitHub macOS machine for every push to a branch other than main, and
+# publishes it as a GitHub pre-release (tag v<version>-beta.<run number>) for testing.
+# Pre-releases are never offered by Disco's "Check for Updates", which only looks at the
+# latest full release.
+name: Pre-release
+
+on:
+  push:
+    branches-ignore: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the universal app and zip it
+        run: scripts/package-release.sh
+
+      - name: Run the tests
+        run: |
+          TONES=$(scripts/make-test-tones.sh)
+          scripts/selftest.sh "$TONES"
+          scripts/routertest.sh "$TONES"/*.wav
+
+      - name: Publish the pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" Resources/Info.plist)
+          NAME="Disco-$VERSION-macOS"
+          TAG="v$VERSION-beta.$GITHUB_RUN_NUMBER"
+          cat > notes.md <<EOF
+          Test build of the \`$GITHUB_REF_NAME\` branch (commit ${GITHUB_SHA::7}). Not a final release.
+
+          Download \`$NAME.zip\` below, unzip it and open Disco.app. It's ad-hoc signed and not notarized, so macOS asks you to approve it the first time; see [Download a release](https://github.com/$GITHUB_REPOSITORY#download-a-release) in the README.
+          EOF
+          gh release create "$TAG" "build/release/$NAME.zip" "build/release/$NAME.zip.sha256" \
+            --prerelease --target "$GITHUB_SHA" \
+            --title "Disco $VERSION beta $GITHUB_RUN_NUMBER ($GITHUB_REF_NAME)" --notes-file notes.md
