@@ -3,6 +3,7 @@ import AVFoundation
 import AudioToolbox
 import CoreAudio
 import QuartzCore
+import Accelerate
 
 enum AudioEngineError: LocalizedError {
     case emptySegment
@@ -32,6 +33,43 @@ final class AudioEngine {
         var loop: Bool
         /// Reverb to add, or nil for none.
         var reverb: (space: ReverbSpace, mix: Double)? = nil
+        var effects = Effects()
+    }
+
+    /// Everything besides level, fades and reverb that changes how a voice sounds.
+    struct Effects {
+        /// Play the segment backwards.
+        var reverse = false
+        /// -1 (left) … 1 (right).
+        var pan: Double = 0
+        /// Semitones.
+        var pitch: Double = 0
+        /// Playback rate (1 = normal).
+        var speed: Double = 1
+        /// Speed changes the pitch too (varispeed) instead of keeping it.
+        var tapeSpeed = false
+        var delay: (time: Double, feedback: Double, mix: Double)? = nil
+        var distortion: (style: DistortionStyle, mix: Double)? = nil
+        /// Hz, or nil for off.
+        var lowCut: Double? = nil
+        var highCut: Double? = nil
+        /// Shelf gains in dB.
+        var bass: Double = 0
+        var treble: Double = 0
+
+        var rate: Double { min(4, max(0.25, speed)) }
+        var usesTimePitch: Bool { abs(pitch) > 0.005 || (!tapeSpeed && abs(rate - 1) > 0.005) }
+        var usesVarispeed: Bool { tapeSpeed && abs(rate - 1) > 0.005 }
+        var usesTone: Bool { lowCut != nil || highCut != nil || abs(bass) > 0.05 || abs(treble) > 0.05 }
+        var usesPan: Bool { abs(pan) > 0.005 }
+
+        /// Roughly how long the echoes keep going after the sound stops, in seconds.
+        var delayTail: Double {
+            guard let delay else { return 0 }
+            let feedback = min(0.95, max(0, delay.feedback / 100))
+            let repeats = feedback > 0.01 ? ceil(log(0.001) / log(feedback)) : 1
+            return min(10, delay.time * repeats)
+        }
     }
 
     /// What the UI needs to draw progress for a playing sound.
@@ -47,13 +85,15 @@ final class AudioEngine {
         let id = UUID()
         let soundID: UUID
         let player: AVAudioPlayerNode
-        let boost: AVAudioUnitEQ?
-        /// Reverb chain (mono/stereo → stereo converter, then the reverb), if any.
-        let converter: AVAudioMixerNode?
-        let reverb: AVAudioUnitReverb?
-        /// Seconds the reverb keeps ringing after the sound stops.
+        /// The effect nodes after the player, in order (removed with the voice).
+        let nodes: [AVAudioNode]
+        /// Seconds the reverb / echoes keep ringing after the sound stops.
         let tail: Double
         let file: AVAudioFile
+        /// The segment, reversed in memory, when the voice plays backwards.
+        let buffer: AVAudioPCMBuffer?
+        /// Playback rate, so progress can be reported in real seconds.
+        let speed: Double
         let sampleRate: Double
         let startFrame: AVAudioFramePosition
         let frameCount: AVAudioFrameCount
@@ -64,17 +104,17 @@ final class AudioEngine {
         var stopFade: (began: CFTimeInterval, duration: Double)?
         var ended = false
 
-        init(soundID: UUID, player: AVAudioPlayerNode, boost: AVAudioUnitEQ?, converter: AVAudioMixerNode?,
-             reverb: AVAudioUnitReverb?, tail: Double, file: AVAudioFile,
+        init(soundID: UUID, player: AVAudioPlayerNode, nodes: [AVAudioNode], tail: Double,
+             file: AVAudioFile, buffer: AVAudioPCMBuffer?, speed: Double,
              startFrame: AVAudioFramePosition, frameCount: AVAudioFrameCount, loop: Bool,
              fadeIn: Double, fadeOut: Double, baseVolume: Float) {
             self.soundID = soundID
             self.player = player
-            self.boost = boost
-            self.converter = converter
-            self.reverb = reverb
+            self.nodes = nodes
             self.tail = tail
             self.file = file
+            self.buffer = buffer
+            self.speed = speed
             self.sampleRate = file.processingFormat.sampleRate
             self.startFrame = startFrame
             self.frameCount = frameCount
@@ -86,6 +126,7 @@ final class AudioEngine {
 
         var segmentStart: Double { Double(startFrame) / sampleRate }
         var segmentLength: Double { Double(frameCount) / sampleRate }
+        var reversed: Bool { buffer != nil }
     }
 
     private let engine = AVAudioEngine()
@@ -99,6 +140,8 @@ final class AudioEngine {
     /// AVAudioEngine raises an Objective-C exception that would crash the app.
     private var configured = false
     private var volume: Float = 1
+    /// Recently reversed segments, so retriggering a reversed button doesn't re-read it.
+    private var reversedCache: [(key: String, buffer: AVAudioPCMBuffer)] = []
 
     /// Called whenever the set of playing voices changes.
     var onVoicesChanged: (() -> Void)?
@@ -235,53 +278,104 @@ final class AudioEngine {
         guard frameCount > 0 else { throw AudioEngineError.emptySegment }
         guard startEngineIfNeeded() else { throw AudioEngineError.engineUnavailable(lastError ?? "") }
 
-        // Chain: player → [boost EQ] → [converter → reverb] → main mixer. Nodes are wired
-        // up before the last link joins the running graph.
+        let effects = request.effects
+        var buffer: AVAudioPCMBuffer?
+        if effects.reverse {
+            buffer = try reversedSegment(file: file, url: request.url, startFrame: startFrame, frameCount: frameCount)
+        }
+
+        // Chain: player → [stereo converter] → [EQ: boost & tone] → [distortion] →
+        // [pitch / time stretch] → [varispeed] → [echo] → [reverb] → main mixer.
+        // The converter is a small mixer that turns mono/stereo into the stereo the effects
+        // expect; it's also where the player's pan and fade volume apply, so echoes and
+        // reverb tails ring out naturally. Nodes are wired up before the last link joins
+        // the running graph.
         let mixer = engine.mainMixerNode
         let player = AVAudioPlayerNode()
         engine.attach(player)
         let bus = mixer.nextAvailableInputBus
-        var upstream: AVAudioNode = player
-        var upstreamFormat = format
-        var boost: AVAudioUnitEQ?
-        if request.gainDB > 0.01 {
-            // Player volume tops out at unity, so boosts go through an EQ's global gain.
-            let eq = AVAudioUnitEQ(numberOfBands: 0)
-            eq.globalGain = Float(min(24, request.gainDB))
-            engine.attach(eq)
-            engine.connect(player, to: eq, format: format)
-            upstream = eq
-            boost = eq
-        }
+        var nodes: [AVAudioNode] = []
+
+        let boostDB = request.gainDB > 0.01 ? Float(min(24, request.gainDB)) : 0
+        let needsStereo = effects.usesPan || effects.usesTone || effects.usesTimePitch || effects.usesVarispeed
+            || effects.delay != nil || effects.distortion != nil || request.reverb != nil
+        let stereo = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2)
         var converter: AVAudioMixerNode?
-        var reverb: AVAudioUnitReverb?
-        if let effect = request.reverb,
-           let stereo = AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2) {
-            // A small mixer turns mono/stereo into the stereo the reverb expects (and is
-            // where the player's fade volume applies, so tails ring out naturally).
+        if needsStereo, stereo != nil {
             let mix = AVAudioMixerNode()
+            nodes.append(mix)
+            converter = mix
+        }
+        if boostDB > 0 || effects.usesTone {
+            // Player volume tops out at unity, so boosts go through an EQ's global gain.
+            let eq = AVAudioUnitEQ(numberOfBands: effects.usesTone ? 4 : 0)
+            eq.globalGain = boostDB
+            if effects.usesTone {
+                configureTone(eq, effects)
+            }
+            nodes.append(eq)
+        }
+        if let distortion = effects.distortion {
+            let unit = AVAudioUnitDistortion()
+            unit.loadFactoryPreset(distortion.style.preset)
+            unit.wetDryMix = Float(min(100, max(0, distortion.mix)))
+            nodes.append(unit)
+        }
+        if effects.usesTimePitch {
+            let unit = AVAudioUnitTimePitch()
+            unit.pitch = Float(min(24, max(-24, effects.pitch)) * 100)
+            unit.rate = Float(effects.tapeSpeed ? 1 : effects.rate)
+            nodes.append(unit)
+        }
+        if effects.usesVarispeed {
+            let unit = AVAudioUnitVarispeed()
+            unit.rate = Float(effects.rate)
+            nodes.append(unit)
+        }
+        if let delay = effects.delay {
+            let unit = AVAudioUnitDelay()
+            unit.delayTime = min(2, max(0.01, delay.time))
+            unit.feedback = Float(min(95, max(0, delay.feedback)))
+            unit.wetDryMix = Float(min(100, max(0, delay.mix)))
+            unit.lowPassCutoff = 12_000
+            nodes.append(unit)
+        }
+        if let effect = request.reverb {
             let unit = AVAudioUnitReverb()
             unit.loadFactoryPreset(effect.space.preset)
             unit.wetDryMix = Float(min(100, max(0, effect.mix)))
-            engine.attach(mix)
-            engine.attach(unit)
-            engine.connect(upstream, to: mix, format: format)
-            engine.connect(mix, to: unit, format: stereo)
-            upstream = unit
-            upstreamFormat = stereo
-            converter = mix
-            reverb = unit
+            nodes.append(unit)
         }
-        engine.connect(upstream, to: mixer, fromBus: 0, toBus: bus, format: upstreamFormat)
 
+        var upstream: AVAudioNode = player
+        var linkFormat = format
+        for node in nodes {
+            engine.attach(node)
+            engine.connect(upstream, to: node, format: linkFormat)
+            if node === converter, let stereo { linkFormat = stereo }
+            upstream = node
+        }
+        engine.connect(upstream, to: mixer, fromBus: 0, toBus: bus, format: linkFormat)
+        player.pan = converter != nil ? Float(min(1, max(-1, effects.pan))) : 0
+
+        let tail = max(request.reverb?.space.tail ?? 0, effects.delayTail)
         let baseVolume: Float = request.gainDB > 0 ? 1 : Float(pow(10, max(-96, request.gainDB) / 20))
-        let voice = Voice(soundID: request.soundID, player: player, boost: boost, converter: converter,
-                          reverb: reverb, tail: request.reverb?.space.tail ?? 0, file: file,
+        let voice = Voice(soundID: request.soundID, player: player, nodes: nodes, tail: tail,
+                          file: file, buffer: buffer, speed: effects.rate,
                           startFrame: startFrame, frameCount: frameCount, loop: request.loop,
                           fadeIn: max(0, request.fadeIn), fadeOut: max(0, request.fadeOut), baseVolume: baseVolume)
         voices.append(voice)
 
-        if voice.loop {
+        if let buffer {
+            let voiceID = voice.id
+            if voice.loop {
+                player.scheduleBuffer(buffer, at: nil, options: .loops, completionHandler: nil)
+            } else {
+                player.scheduleBuffer(buffer, at: nil, options: [], completionCallbackType: .dataPlayedBack) { [weak self] _ in
+                    Task { @MainActor in self?.voiceDidFinish(voiceID) }
+                }
+            }
+        } else if voice.loop {
             // Keep two passes queued so the loop point is seamless.
             scheduleLoopPass(voice)
             scheduleLoopPass(voice)
@@ -297,6 +391,49 @@ final class AudioEngine {
         startTimer()
         onVoicesChanged?()
         return voice.id
+    }
+
+    /// Reads `frameCount` frames from `startFrame` and reverses them in memory.
+    private func reversedSegment(file: AVAudioFile, url: URL, startFrame: AVAudioFramePosition,
+                                 frameCount: AVAudioFrameCount) throws -> AVAudioPCMBuffer {
+        // The modification date keeps the cache honest after Replace File….
+        let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?
+            .contentModificationDate?.timeIntervalSince1970 ?? 0
+        let key = "\(url.path)|\(modified)|\(startFrame)|\(frameCount)"
+        if let cached = reversedCache.first(where: { $0.key == key }) { return cached.buffer }
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: frameCount) else {
+            throw AudioEngineError.emptySegment
+        }
+        file.framePosition = startFrame
+        try file.read(into: buffer, frameCount: frameCount)
+        let length = vDSP_Length(buffer.frameLength)
+        guard length > 0, let channels = buffer.floatChannelData else { throw AudioEngineError.emptySegment }
+        for channel in 0..<Int(buffer.format.channelCount) {
+            vDSP_vrvrs(channels[channel], 1, length)
+        }
+        reversedCache.append((key, buffer))
+        if reversedCache.count > 8 { reversedCache.removeFirst() }
+        return buffer
+    }
+
+    /// Low cut, bass shelf, treble shelf and high cut on a 4-band EQ.
+    private func configureTone(_ eq: AVAudioUnitEQ, _ effects: Effects) {
+        let bands = eq.bands
+        guard bands.count >= 4 else { return }
+        bands[0].filterType = .highPass
+        bands[0].frequency = Float(effects.lowCut ?? 20)
+        bands[0].bypass = effects.lowCut == nil
+        bands[1].filterType = .lowShelf
+        bands[1].frequency = 150
+        bands[1].gain = Float(min(12, max(-12, effects.bass)))
+        bands[1].bypass = abs(effects.bass) <= 0.05
+        bands[2].filterType = .highShelf
+        bands[2].frequency = 5_000
+        bands[2].gain = Float(min(12, max(-12, effects.treble)))
+        bands[2].bypass = abs(effects.treble) <= 0.05
+        bands[3].filterType = .lowPass
+        bands[3].frequency = Float(effects.highCut ?? 20_000)
+        bands[3].bypass = effects.highCut == nil
     }
 
     private func scheduleLoopPass(_ voice: Voice) {
@@ -346,7 +483,7 @@ final class AudioEngine {
     private func finish(_ voice: Voice, cutTail: Bool = false) {
         guard !voice.ended else { return }
         voices.removeAll { $0 === voice }
-        if voice.reverb != nil && voice.tail > 0 && !cutTail {
+        if voice.tail > 0 && !cutTail {
             voice.ended = true
             voice.player.stop()
             tails.append(voice)
@@ -374,7 +511,7 @@ final class AudioEngine {
     private func teardown(_ voice: Voice) {
         voice.ended = true
         voice.player.stop()
-        for node in [voice.player, voice.boost, voice.converter, voice.reverb].compactMap({ $0 as AVAudioNode? }) {
+        for node in [voice.player as AVAudioNode] + voice.nodes {
             engine.disconnectNodeOutput(node)
             engine.detach(node)
         }
@@ -402,7 +539,11 @@ final class AudioEngine {
         var elapsed = elapsedSeconds(voice)
         if voice.loop, length > 0 { elapsed = elapsed.truncatingRemainder(dividingBy: length) }
         elapsed = min(elapsed, length)
-        return Progress(elapsed: elapsed, length: length, fileTime: voice.segmentStart + elapsed, loop: voice.loop)
+        // Reversed voices move backwards through the file. Elapsed and length are reported
+        // in real seconds (a 2× voice takes half as long); fileTime stays in the file.
+        let fileTime = voice.reversed ? voice.segmentStart + length - elapsed : voice.segmentStart + elapsed
+        let speed = max(0.01, voice.speed)
+        return Progress(elapsed: elapsed / speed, length: length / speed, fileTime: fileTime, loop: voice.loop)
     }
 
     private func elapsedSeconds(_ voice: Voice) -> Double {
@@ -462,6 +603,39 @@ final class AudioEngine {
     private func curve(_ x: Double) -> Double {
         let t = min(1, max(0, x))
         return t * t
+    }
+}
+
+extension DistortionStyle {
+    /// Apple's built-in distortion preset for this style (`.off` is never played).
+    var preset: AVAudioUnitDistortionPreset {
+        switch self {
+        case .off, .overdrive: return .multiDistortedCubed
+        case .telephone: return .multiCellphoneConcert
+        case .radio: return .speechRadioTower
+        case .bitcrush: return .multiDecimated2
+        case .blownSpeaker: return .multiBrokenSpeaker
+        case .alien: return .speechAlienChatter
+        }
+    }
+}
+
+extension PlaybackSettings {
+    /// The engine's view of this button's effects.
+    var engineEffects: AudioEngine.Effects {
+        var effects = AudioEngine.Effects()
+        effects.reverse = reverse
+        effects.pan = pan
+        effects.pitch = pitch
+        effects.speed = speed
+        effects.tapeSpeed = tapeSpeed
+        if delayEnabled { effects.delay = (delayTime, delayFeedback, delayMix) }
+        if distortion != .off { effects.distortion = (distortion, distortionMix) }
+        effects.lowCut = lowCutOn ? lowCut : nil
+        effects.highCut = highCutOn ? highCut : nil
+        effects.bass = bass
+        effects.treble = treble
+        return effects
     }
 }
 

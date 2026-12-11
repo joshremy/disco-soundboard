@@ -215,7 +215,7 @@ extension DiscoController {
             "textColorHex": sound.color.textHex,
             "mode": sound.settings.mode.rawValue,
             "loop": sound.settings.loop,
-            "duration": Self.decimal(sound.playLength, places: 3),
+            "duration": Self.decimal(sound.playDuration, places: 3),
             "playing": isPlaying(sound.id),
             "libraryId": sound.sourceID.uuidString,
         ]

@@ -120,11 +120,16 @@ struct PadView: View {
                     if sound.settings.mode != .restart { Image(systemName: sound.settings.mode.symbol) }
                     if sound.settings.stopsOthers { Image(systemName: "speaker.slash.fill") }
                     if sound.settings.reverbEnabled { Image(systemName: "dot.radiowaves.left.and.right") }
+                    if sound.settings.reverse { Image(systemName: "backward.fill") }
+                    if sound.settings.pitchOn || sound.settings.speedOn || sound.settings.delayEnabled
+                        || sound.settings.distortion != .off || sound.settings.toneOn {
+                        Image(systemName: "wand.and.stars")
+                    }
                     Spacer(minLength: 0)
                     if playing {
                         RemainingTimeText(soundID: sound.id)
                     } else {
-                        Text(TimeFormat.short(sound.playLength))
+                        Text(TimeFormat.short(sound.playDuration))
                     }
                 }
                 .font(.system(size: 10, weight: .medium).monospacedDigit())

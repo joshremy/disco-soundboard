@@ -111,6 +111,25 @@ enum ReverbSpace: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+/// Character presets for a button's distortion (Apple's built-in distortion unit).
+enum DistortionStyle: String, Codable, CaseIterable, Identifiable {
+    case off, telephone, radio, bitcrush, overdrive, blownSpeaker, alien
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .off: return "Off"
+        case .telephone: return "Telephone"
+        case .radio: return "Radio"
+        case .bitcrush: return "Bitcrush"
+        case .overdrive: return "Overdrive"
+        case .blownSpeaker: return "Blown Speaker"
+        case .alien: return "Alien"
+        }
+    }
+}
+
 // MARK: - Sound
 
 struct PlaybackSettings: Codable, Hashable {
@@ -131,12 +150,63 @@ struct PlaybackSettings: Codable, Hashable {
     var reverbSpace: ReverbSpace = .mediumHall
     /// Wet / dry balance, 0 (all dry) … 100 (all reverb).
     var reverbMix: Double = 30
+    /// Play the trimmed region backwards.
+    var reverse: Bool = false
+    /// Left / right placement, -1 (left) … 0 (centre) … 1 (right).
+    var pan: Double = 0
+    /// Pitch shift in semitones (-12 … 12).
+    var pitch: Double = 0
+    /// Playback speed, 0.5× … 2×.
+    var speed: Double = 1
+    /// Tape-style speed: pitch rises and falls with the speed (varispeed). When off, the
+    /// speed changes without changing the pitch.
+    var tapeSpeed: Bool = false
+    /// Echo.
+    var delayEnabled: Bool = false
+    var delayTime: Double = 0.3
+    /// How much of each echo feeds the next, 0 … 90 %.
+    var delayFeedback: Double = 35
+    var delayMix: Double = 30
+    var distortion: DistortionStyle = .off
+    var distortionMix: Double = 100
+    /// Tone. Low cut ≤ 20 Hz and high cut ≥ 20 kHz mean off.
+    var lowCut: Double = 20
+    var highCut: Double = 20_000
+    /// Shelf gains in dB (-12 … 12).
+    var bass: Double = 0
+    var treble: Double = 0
+
+    var lowCutOn: Bool { lowCut > 20.5 }
+    var highCutOn: Bool { highCut < 19_999 }
+    var toneOn: Bool { lowCutOn || highCutOn || abs(bass) > 0.05 || abs(treble) > 0.05 }
+    var pitchOn: Bool { abs(pitch) > 0.005 }
+    var speedOn: Bool { abs(speed - 1) > 0.005 }
+
+    /// True when anything `resetEffects()` would reset is changed from its default.
+    var hasEffects: Bool {
+        reverbEnabled || pitchOn || speedOn || tapeSpeed || delayEnabled || distortion != .off || toneOn
+    }
+
+    /// Puts every effect (reverb included) back to its default; trim, level and fades stay.
+    mutating func resetEffects() {
+        let d = PlaybackSettings()
+        reverbEnabled = d.reverbEnabled; reverbSpace = d.reverbSpace; reverbMix = d.reverbMix
+        pitch = d.pitch; speed = d.speed; tapeSpeed = d.tapeSpeed
+        delayEnabled = d.delayEnabled; delayTime = d.delayTime
+        delayFeedback = d.delayFeedback; delayMix = d.delayMix
+        distortion = d.distortion; distortionMix = d.distortionMix
+        lowCut = d.lowCut; highCut = d.highCut; bass = d.bass; treble = d.treble
+    }
 
     init() {}
 
     enum CodingKeys: String, CodingKey {
         case trimStart, trimEnd, gainDB, fadeIn, fadeOut, loop, mode, stopsOthers
         case reverbEnabled, reverbSpace, reverbMix
+        case reverse, pan, pitch, speed, tapeSpeed
+        case delayEnabled, delayTime, delayFeedback, delayMix
+        case distortion, distortionMix
+        case lowCut, highCut, bass, treble
     }
 
     init(from decoder: Decoder) throws {
@@ -153,6 +223,21 @@ struct PlaybackSettings: Codable, Hashable {
         reverbEnabled = c.value(.reverbEnabled, default: d.reverbEnabled)
         reverbSpace = c.value(.reverbSpace, default: d.reverbSpace)
         reverbMix = c.value(.reverbMix, default: d.reverbMix)
+        reverse = c.value(.reverse, default: d.reverse)
+        pan = c.value(.pan, default: d.pan)
+        pitch = c.value(.pitch, default: d.pitch)
+        speed = c.value(.speed, default: d.speed)
+        tapeSpeed = c.value(.tapeSpeed, default: d.tapeSpeed)
+        delayEnabled = c.value(.delayEnabled, default: d.delayEnabled)
+        delayTime = c.value(.delayTime, default: d.delayTime)
+        delayFeedback = c.value(.delayFeedback, default: d.delayFeedback)
+        delayMix = c.value(.delayMix, default: d.delayMix)
+        distortion = c.value(.distortion, default: d.distortion)
+        distortionMix = c.value(.distortionMix, default: d.distortionMix)
+        lowCut = c.value(.lowCut, default: d.lowCut)
+        highCut = c.value(.highCut, default: d.highCut)
+        bass = c.value(.bass, default: d.bass)
+        treble = c.value(.treble, default: d.treble)
     }
 }
 
@@ -299,6 +384,14 @@ struct Sound: Identifiable, Codable, Hashable {
     var trimEnd: Double { min(duration, max(trimStart, settings.trimEnd ?? duration)) }
     var playLength: Double { max(0, trimEnd - trimStart) }
     var isTrimmed: Bool { trimStart > 0.0005 || trimEnd < duration - 0.0005 }
+
+    /// The trimmed region in playback order: the same as trimStart / trimEnd, but mirrored
+    /// (measured from the end of the file) when the button plays backwards. The editor
+    /// shows reversed sounds flipped, so these are the times it displays.
+    var playStart: Double { settings.reverse ? duration - trimEnd : trimStart }
+    var playEnd: Double { settings.reverse ? duration - trimStart : trimEnd }
+    /// How long one pass actually takes, after the speed setting.
+    var playDuration: Double { playLength / min(4, max(0.25, settings.speed)) }
 
     /// "Pad 3 · Q", "Pad 3", "Q key", for lists.
     var locationDescription: String {

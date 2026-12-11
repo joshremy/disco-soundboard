@@ -1,10 +1,13 @@
 import SwiftUI
 
 /// Draws peaks as mirrored bars. `range` selects which slice of the peaks (0…1) to draw.
+/// With `reversed`, the peaks are read back to front (for buttons that play backwards);
+/// `range` is then measured along the reversed waveform.
 struct WaveformShape: Shape {
     let peaks: [Float]
     var range: ClosedRange<Double> = 0...1
     var gain: Float = 1
+    var reversed = false
 
     func path(in rect: CGRect) -> Path {
         var path = Path()
@@ -22,7 +25,8 @@ struct WaveformShape: Shape {
             let to = max(from + 1, Int(b * count))
             var peak: Float = 0
             if from < peaks.count {
-                for i in from..<min(to, peaks.count) { peak = max(peak, peaks[i]) }
+                let last = peaks.count - 1
+                for i in from..<min(to, peaks.count) { peak = max(peak, peaks[reversed ? last - i : i]) }
             }
             let height = max(0.75, CGFloat(min(1, peak * gain)) * rect.height / 2)
             path.addRect(CGRect(x: rect.minX + x, y: midY - height, width: max(1, step - 0.6), height: height * 2))
@@ -41,8 +45,9 @@ struct MiniWaveform: View {
         Group {
             if let peaks = controller.waveforms.peaks(for: sound.sourceID), !peaks.isEmpty, sound.duration > 0 {
                 WaveformShape(peaks: peaks,
-                              range: (sound.trimStart / sound.duration)...(sound.trimEnd / sound.duration),
-                              gain: Float(pow(10, sound.settings.gainDB / 20)))
+                              range: (sound.playStart / sound.duration)...(sound.playEnd / sound.duration),
+                              gain: Float(pow(10, sound.settings.gainDB / 20)),
+                              reversed: sound.settings.reverse)
             } else {
                 Color.clear
             }
@@ -67,6 +72,9 @@ struct WaveformEditor: View {
     @Binding var fadeOut: Double
     var gain: Float = 1
     var tint: Color = Theme.accent
+    /// Draw the waveform back to front. Every time the editor deals in (trim, fades,
+    /// playhead, scrub) is then measured along the reversed waveform.
+    var reversed = false
     /// Absolute file time of the playhead, if the sound is playing.
     var playhead: () -> Double?
     /// Click on the waveform: play from that time.
@@ -94,7 +102,7 @@ struct WaveformEditor: View {
     init(detailPeaks: [Float]?, overviewPeaks: [Float]?, duration: Double,
          trimStart: Binding<Double>, trimEnd: Binding<Double>,
          fadeIn: Binding<Double>, fadeOut: Binding<Double>,
-         gain: Float = 1, tint: Color = Theme.accent,
+         gain: Float = 1, tint: Color = Theme.accent, reversed: Bool = false,
          playhead: @escaping () -> Double?, onScrub: @escaping (Double) -> Void,
          initialZoom: Double = 1, initialViewStart: Double = 0) {
         self.detailPeaks = detailPeaks
@@ -106,6 +114,7 @@ struct WaveformEditor: View {
         _fadeOut = fadeOut
         self.gain = gain
         self.tint = tint
+        self.reversed = reversed
         self.playhead = playhead
         self.onScrub = onScrub
         _zoom = State(initialValue: initialZoom)
@@ -170,9 +179,9 @@ struct WaveformEditor: View {
                 RoundedRectangle(cornerRadius: 8).fill(Color.black.opacity(0.35))
 
                 if !peaks.isEmpty {
-                    WaveformShape(peaks: peaks, range: range, gain: gain)
+                    WaveformShape(peaks: peaks, range: range, gain: gain, reversed: reversed)
                         .fill(Color.white.opacity(0.22))
-                    WaveformShape(peaks: peaks, range: range, gain: gain)
+                    WaveformShape(peaks: peaks, range: range, gain: gain, reversed: reversed)
                         .fill(tint)
                         .mask(alignment: .leading) {
                             Rectangle()
@@ -424,7 +433,7 @@ struct WaveformEditor: View {
             ZStack(alignment: .topLeading) {
                 RoundedRectangle(cornerRadius: 4).fill(Color.black.opacity(0.3))
                 if let peaks = overviewPeaks ?? detailPeaks, !peaks.isEmpty {
-                    WaveformShape(peaks: peaks).fill(Color.white.opacity(0.25))
+                    WaveformShape(peaks: peaks, reversed: reversed).fill(Color.white.opacity(0.25))
                 }
                 if duration > 0 {
                     Rectangle()

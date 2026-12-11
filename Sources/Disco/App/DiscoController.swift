@@ -251,17 +251,22 @@ final class DiscoController {
                                  message: "Disco's copy of this sound was deleted from its Library folder. Use Replace File… in the editor to give it audio again.")
             return
         }
-        let startAt = position ?? sound.trimStart
+        // `position` and `end` are in playback order (see Sound.playStart). A reversed
+        // button plays the mirrored region of the file backwards.
+        let from = position ?? sound.playStart
+        let to = end ?? sound.playEnd
+        let reversed = sound.settings.reverse
         do {
             try audio.play(.init(soundID: sound.id, url: url,
-                                 start: startAt,
-                                 end: end ?? sound.trimEnd,
+                                 start: reversed ? sound.duration - to : from,
+                                 end: reversed ? sound.duration - from : to,
                                  gainDB: sound.settings.gainDB,
                                  fadeIn: position == nil ? sound.settings.fadeIn : 0,
                                  fadeOut: sound.settings.fadeOut,
                                  loop: sound.settings.loop && !forceNoLoop,
                                  reverb: sound.settings.reverbEnabled
-                                     ? (sound.settings.reverbSpace, sound.settings.reverbMix) : nil))
+                                     ? (sound.settings.reverbSpace, sound.settings.reverbMix) : nil,
+                                 effects: sound.settings.engineEffects))
         } catch {
             alert = AlertMessage(title: "Couldn't play “\(sound.name)”", message: error.localizedDescription)
         }
@@ -270,7 +275,8 @@ final class DiscoController {
     // MARK: Preview (sound editor)
 
     /// Auditions a sound from the editor. Never stops other sounds, and playing from a
-    /// point (or a short range) doesn't loop.
+    /// point (or a short range) doesn't loop. Positions are in playback order, i.e. as
+    /// the editor shows them (mirrored for reversed buttons).
     func preview(_ sound: Sound, from position: Double? = nil, until end: Double? = nil) {
         audio.stop(soundID: sound.id, fade: 0.012)
         var sound = sound
