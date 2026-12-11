@@ -294,15 +294,18 @@ struct WaveformEditor: View {
                 .frame(width: 60, alignment: isStart ? .leading : .trailing)
                 .position(x: isStart ? lineX + 1 + 30 : lineX - 1 - 30, y: height - 9)
                 .allowsHitTesting(false)
+            // The hover, tooltip and drag must be attached BEFORE .position: .position makes
+            // a view as big as the whole waveform, so anything attached after it would
+            // catch clicks everywhere, and OUT (drawn on top) would take IN's drags.
             Color.clear
                 .frame(width: max(4, grabRight - grabLeft), height: height)
                 .contentShape(Rectangle())
-                .position(x: (grabLeft + grabRight) / 2, y: height / 2)
                 .modifier(ResizeCursor(enabled: visible, dragging: dragging))
                 .help(isStart ? "Drag to trim the start" : "Drag to trim the end")
                 .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("wave"))
                     .onChanged { value in dragTrim(edge, value, width: width) }
                     .onEnded { _ in trimDrag = nil })
+                .position(x: (grabLeft + grabRight) / 2, y: height / 2)
         }
         .frame(width: width, height: height)
         .opacity(visible ? 1 : 0)
